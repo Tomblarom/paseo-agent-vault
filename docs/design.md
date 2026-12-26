@@ -13,6 +13,62 @@ and renewal require a fresh finite Vault token. Authenticated operators control 
 destinations and can revoke a workspace via RPC. Verify settings before submitting a token.
 Same-user host processes, trusted plugins, and shared files remain within the host's trust boundary.
 
+## Proposed passkey approval
+
+The passkey flow is gated on the [Phase 1 feasibility findings](passkey-feasibility.md).
+The following describes the proposed behavior.
+
+- Provision an owner-only configuration on the daemon host before enabling
+  OAuth. Pin the exact issuer, client ID, Vault origin, project and identity IDs,
+  allowed bundle names, duration limits, and proxy destination and trust policy.
+  Settings may show these values and report a mismatch. A host-side administrator
+  must initialize or replace the pins. Automatically pinning the first settings
+  values would let an authenticated daemon client race the initial setup.
+  Require HTTPS, validate discovery's exact issuer and the destinations of every
+  credential-bearing request, and reject redirects on those requests. Keep
+  issuer-discovered endpoints on a pinned origin or explicitly pin additional
+  trusted origins during provisioning. Apply the same Vault and proxy pins to
+  the token-paste fallback when passkey approval is configured. This controls
+  daemon RPC and settings writes. Processes running as the same OS user can
+  change private files or inspect the running plugin.
+- Accept only a bundle from the pinned allowlist and an optional bounded reason
+  marked as agent-provided. Capture the workspace, bundle, duration and pinned
+  destinations once. A second request returns the current pending state
+  without replacing it. Keep device codes and polling state in memory until a
+  short absolute deadline. Observe the provider's polling interval and
+  `slow_down`, and stop on denial, expiry, cancellation, reload or shutdown.
+  Restart drops the pending flow and starts with no device credential. After
+  receiving a valid session, reuse the durable lease and revoke-pending
+  transitions. A crash or ambiguous network failure after Vault commits a
+  mint but before the daemon receives and journals it can leave an unused
+  session in Vault until its requested expiry. Avoid automatic mint retries.
+- Only the daemon-side approval code handles the device code, OIDC ID token,
+  Infisical identity token and issued session token. OAuth and identity
+  credentials stay in memory and responses carry only sanitized status.
+  The panel can show the user code and open the checked verification URL.
+  The lease journal keeps the issued session token for use and self-revocation
+  at the original deadlines. Approval or renewal must complete a fresh human
+  flow. There is no standing credential for minting sessions.
+- A passkey authenticates the human to the real provider. A public client ID
+  still lets an attacker start a separate device flow and share its valid
+  provider link. The user's passkey can then authorize the attacker's pending
+  flow. Open requests through the Agent Vault panel from a trusted notification,
+  show the selected bundle, duration and a large comparison code, and approve
+  only when the provider shows that same code. A pinned provider, recognizable
+  consent text, an approver policy, minimal Vault permissions and short-lived
+  tokens reduce exposure. Code comparison assumes the user trusts the panel
+  showing the code. A passkey alone cannot bind a device request to Paseo.
+  [RFC 8628 §5.4](https://www.rfc-editor.org/rfc/rfc8628.html#section-5.4)
+
+An OAuth authorization-code flow with S256 PKCE, a pre-registered exact HTTPS
+callback on an independently trusted approval service, and confidential client
+authentication there can keep redemption bound to a trusted service. The
+service would also have to bind approval to a known immutable workspace request
+and check the approver. PKCE alone protects a code exchange from interception.
+A public device client still lets anyone initiate a flow. This alternative
+requires an additional trust boundary and deployment and is outside this phase.
+[OAuth security best current practice](https://www.rfc-editor.org/rfc/rfc9700.html)
+
 ## Data path
 
 - Register stable, capability-gated tools via `agent.open.before` even with no lease. Append short

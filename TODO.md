@@ -1,6 +1,19 @@
 # Roadmap
 
-## Now: first public release
+## Now: 0.2.0, approve with a passkey
+
+Maintainer request of 2026-12-26: pasting a session token is too cumbersome and unsafe for daily use. Target: tap the notification, approve, confirm the passkey. At most three actions on a phone, no token, no copying, no lifetime choice. Pasting stays as a collapsed fallback. Publishing v0.2.0 and pointing the registry review to it are approved.
+
+Phase 1 is blocked by the required Agent Vault permissions. See the [feasibility report](docs/passkey-feasibility.md).
+
+- [ ] Prove on disposable instances: OAuth device grant (RFC 8628) at a real OIDC provider, Infisical machine identity with OIDC auth, finite Agent Vault session, all without a license. Report any step that needs one instead of working around it
+- [ ] One approval button, code comparison, one pending request per workspace with short validity and immutable package and duration
+- [ ] Agents request a package with a short reason through `agent_vault_status`
+- [ ] Settings for issuer, client ID, Vault project, identity and default package, with a connection test
+- [ ] German and English interface where Paseo supports it
+- [ ] Failure tests (wrong user, denied, expired, started twice, restart mid-flow), real Claude and Codex agents, independent security review, release
+
+## Done: first public release
 
 - [x] Compare existing plugins and record what is reused, referenced or deliberately different (`docs/comparison.md`)
 - [x] Verify the Agent Vault session API and the Paseo hooks against current documentation and a disposable instance
