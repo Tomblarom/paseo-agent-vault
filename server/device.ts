@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { PluginSettingsState } from "@getpaseo/plugin/server";
 import { fetch } from "undici";
 import { z } from "zod";
-import { bundleName, minute, settings, type DeviceView, type VaultSettings } from "../shared/contracts";
+import { bundleName, minute, settings, type DeviceView, type LockView, type VaultSettings } from "../shared/contracts";
 import type { Leases } from "./leases";
 import {
   bindEndpoints, boundedJson, directAgent, parsePaste, publicOrigin, redact, selfRevoke, VaultError,
@@ -66,6 +66,20 @@ function normalized(values: Pick<VaultSettings, keyof Omit<Pins, "endpointOrigin
 function enabled(values: VaultSettings) {
   return Boolean(values.issuer || values.clientId || values.vaultProjectId || values.vaultIdentityId ||
     values.defaultBundle || values.allowedBundles.length);
+}
+
+function pinsFor(values: VaultSettings): Pins {
+  const pins = normalized(values);
+  if (!pins.vaultUrl || !pins.proxyAddress) throw new VaultError("Enter valid Vault and proxy addresses and save them first.");
+  if (pins.caFingerprint && !/^[a-f0-9]{64}$/.test(pins.caFingerprint)) throw new VaultError("Enter a SHA-256 CA fingerprint.");
+  if (enabled(values)) {
+    if (!pins.issuer || !pins.clientId || !pins.vaultIdentityId || !pins.vaultProjectId || !pins.defaultBundle) {
+      throw new VaultError("Complete the passkey settings or clear them to use only session tokens.");
+    }
+    if (secureUrl(pins.issuer).search) throw new VaultError("The OIDC issuer cannot contain a query.");
+    secureUrl(pins.vaultUrl);
+  }
+  return { ...pins, vaultUrl: pins.vaultUrl, proxyAddress: pins.proxyAddress, endpointOrigins: [] };
 }
 
 type Discovery = { device: string; token: string; jwks: string; origins: Set<string> };
@@ -196,7 +210,7 @@ export class DeviceApprovals {
     const raw = await this.leases.approvalPins().catch(() => {
       throw new VaultError("The daemon's approval.json could not be read. Check its owner and permissions.");
     });
-    if (raw === undefined) throw new VaultError("Save the connection settings in approval.json on the Paseo host before approving.");
+    if (raw === undefined) throw new VaultError("Open Agent Vault settings and select Lock these settings before approving.");
     const parsed = pinsSchema.safeParse(raw);
     if (!parsed.success) throw new VaultError("The daemon's approval.json is invalid. Check the setup example.");
     if (JSON.stringify(normalized(values)) !== JSON.stringify(normalized(parsed.data))) {
@@ -204,6 +218,39 @@ export class DeviceApprovals {
     }
     if (enabled(values)) secureUrl(parsed.data.vaultUrl);
     return parsed.data;
+  }
+
+  async lockStatus(): Promise<LockView> {
+    const config = this.config;
+    if (config?.status !== "ready") return { status: "setup", revision: null };
+    try {
+      const raw = await this.leases.approvalPins();
+      if (raw !== undefined) {
+        const fixed = pinsSchema.safeParse(raw);
+        if (!fixed.success) return { status: "unavailable", revision: null };
+        return { status: JSON.stringify(normalized(config.values)) === JSON.stringify(normalized(fixed.data))
+          ? "locked" : "mismatch", revision: null };
+      }
+    } catch { return { status: "unavailable", revision: null }; }
+    try {
+      pinsFor(config.values);
+      return { status: "unlocked", revision: config.revision };
+    } catch (error) {
+      return { status: "setup", revision: null, message: error instanceof VaultError ? error.message : undefined };
+    }
+  }
+
+  async lock(revision: string): Promise<LockView> {
+    const config = this.config;
+    const current = await this.lockStatus();
+    if (current.status !== "unlocked") return current;
+    if (config?.status !== "ready" || config.revision !== revision || this.config !== config) {
+      return { ...current, message: "Settings changed. Review the saved values before locking." };
+    }
+    try {
+      await this.leases.createApprovalPins(pinsFor(config.values));
+      return await this.lockStatus();
+    } catch { return { status: "unavailable", revision: null }; }
   }
 
   async pasteSite(): Promise<Endpoints> {

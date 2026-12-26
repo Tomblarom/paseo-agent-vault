@@ -1,7 +1,7 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import {
-  approvalInput, approveLease, bundleName, cancelDevice, getDevice, getLease, revokeLease,
+  approvalInput, approveLease, bundleName, cancelDevice, createLock, getDevice, getLease, getLock, revokeLease,
   settings, startDevice, testConnection,
 } from "./shared/contracts";
 import { Isolation } from "./server/isolation";
@@ -199,5 +199,7 @@ export default function activate(server: PluginServerContext) {
   });
   server.handle(cancelDevice, ({ workspaceId }) => devices.cancel(workspaceId));
   server.handle(testConnection, () => devices.test());
+  server.handle(getLock, () => devices.lockStatus());
+  server.handle(createLock, ({ revision }) => devices.lock(revision));
   return async () => { unwatch(); await devices.close(); await leases.close(); };
 }

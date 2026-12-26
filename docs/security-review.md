@@ -20,10 +20,8 @@ Paseo daemon and Vault instance used disposable state.
 
 - Paseo's authenticated plugin RPCs and host settings are administrative capabilities.
   There is no independent human-presence assertion in the 0.22.4 API. Keep control
-  over token issuance, daemon access, and host settings. In token-only
-  configurations, a settings writer can redirect a future approval if the operator
-  accepts the changed destinations. Existing leases
-  and pending revokes retain their original Vault and proxy destinations.
+  over token issuance, daemon access, and host settings. Existing leases and pending revokes retain
+  their original Vault and proxy destinations.
 - The broker scopes tools using Paseo's execution context. It relies on the daemon to
   protect workspace identity and authorize tool dispatch. Host access under the daemon's
   OS user, other trusted plugins, host-side operations, and independent credentials
@@ -75,8 +73,12 @@ for the publication requirements.
   an approval and display its verification link and user code. The device
   code, JWT and Infisical identity token stay inside the daemon process.
   The session token goes to the existing lease journal. A token-only installation
-  also requires host pins for its addresses and durations before accepting a new
-  token. Same-user host processes can modify the pins or inspect the running plugin.
+  requires the same one-time lock before accepting a new token. The settings
+  confirmation creates an owner-only file exclusively. A daemon client could
+  lock other values before the first confirmation. Administrators can pre-provision
+  the file on the host. After the lock, a mismatch blocks both approval paths
+  and RPC cannot replace or remove the file. Same-user host processes can modify
+  the pins or inspect the running plugin.
 - The optional guard compares creation and expiration timestamps and acts
   after issuance. It holds a standing Agent Vault Admin credential, which
   can mint sessions as well as list and revoke them. Run it outside the

@@ -16,17 +16,16 @@ and agents keep running when access changes.
    Enable Paseo agent tools for the providers that will use Vault.
 3. In the plugin's **Connection** settings, enter your Infisical origin and
    the proxy address. Expand **Advanced settings** to enter the proxy CA
-   fingerprint you copied from Vault. Save and select **Copy approval.json**.
-   On the machine running the Paseo daemon, save those checked values as
-   `plugin-data/agent-vault/approval.json` under the daemon's Paseo home
-   (usually `~/.paseo`). The file must be readable only by the daemon user
-   (mode 0600 on Unix). Select **Test connection**.
+   fingerprint you copied from Vault. If you want passkey approval, follow the
+   [provider and Vault setup](docs/passkey-setup.md) and enter the passkey values
+   before locking. Save, check the values under **Review these saved settings
+   before locking**, and select **Lock these settings**. Then select
+   **Test connection**.
    Infisical Cloud origins are `https://app.infisical.com` (US) and
    `https://eu.infisical.com` (EU). For self-hosted Infisical use your server's
    HTTPS origin. The proxy has its own address. [Infisical API origins](https://infisical.com/docs/api-reference/overview/introduction)
-4. Use **Use a session token** in your workspace's Agent Vault panel, or
-   follow the [passkey setup](docs/passkey-setup.md) to enable approvals
-   without handling session tokens. The plugin works with either method and
+4. Open the Agent Vault panel in your workspace. Approve with a passkey, or
+   expand **Use a session token** below the workspace status. The plugin
    runs independently of the optional session guard.
 
 ## Daily use
@@ -67,10 +66,14 @@ monitor and revoke over-long sessions. The optional [session guard](companion/se
 acts after issuance. It holds a standing Agent Vault Admin credential and
 must run on a host separate from the machine where agents run.
 
-New approvals use a host-managed configuration file to pin destinations,
-duration and any passkey settings. Installations upgrading from v0.1.0
-keep their current approvals. Provision the file before approving the next
-session. Processes under the daemon's OS user can read or change private plugin files. Optional
+Before the first lock, anyone with daemon access could lock other values.
+Check the destinations, durations and passkey settings before confirming.
+Administrators can [pre-provision the lock](docs/passkey-setup.md#pre-provision-the-lock)
+on the Paseo host. Changing or removing an existing lock requires editing
+or deleting that file on the host. A mismatch blocks new approvals.
+Upgrading from v0.1.0 preserves active leases. Select **Lock these settings**
+once before the next approval, including token paste. Processes under the
+daemon's OS user can read or change private plugin files. Optional
 Bubblewrap masks that directory for new child processes when it can start.
 Tool results can appear in agent history and reach the model provider.
 

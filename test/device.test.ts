@@ -183,7 +183,7 @@ test("requires host pins for paste even when passkey setup is empty", async t =>
   };
   f.setHostPins(undefined);
   f.devices.update({ status: "ready", revision: "sample", values: settings.schema.parse(addresses) });
-  await assert.rejects(f.devices.pasteSite(), /approval.json/);
+  await assert.rejects(f.devices.pasteSite(), /Lock these settings/);
   f.setHostPins(addresses);
   assert.equal((await f.devices.pasteSite()).vault, addresses.vaultUrl);
   f.devices.update({

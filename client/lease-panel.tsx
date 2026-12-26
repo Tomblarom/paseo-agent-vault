@@ -2,7 +2,7 @@ import { openExternalUrl, useRpc, useTranslation, type PluginWorkspacePanelProps
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { approveLease, cancelDevice, getDevice, getLease, revokeLease, startDevice, type LeaseResult } from "../shared/contracts";
+import { approveLease, cancelDevice, getDevice, getLease, getLock, revokeLease, startDevice, type LeaseResult } from "../shared/contracts";
 import { formatDuration } from "../shared/duration";
 import { messages } from "./messages";
 import { canPasteFromClipboard, pasteFromClipboard } from "./web";
@@ -21,6 +21,7 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
   const { t } = useTranslation(messages);
   const status = useRpc(getLease);
   const getApproval = useRpc(getDevice);
+  const getTrust = useRpc(getLock);
   const start = useRpc(startDevice);
   const cancel = useRpc(cancelDevice);
   const approve = useRpc(approveLease);
@@ -44,6 +45,8 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
     queryFn: () => getApproval({ workspaceId }),
     refetchInterval: 1000, retry: false,
   });
+  const trust = useQuery({ queryKey: ["agent-vault", "panel-lock", host.id],
+    queryFn: () => getTrust({}), refetchInterval: 3000, retry: false });
   const state = query.data;
   const device = approval.data;
   const color = theme.colors.foreground;
@@ -110,7 +113,8 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
     }).catch(() => setMessage(t("actionFailed")));
   };
   const pending = device && ["starting", "ready", "checking"].includes(device.status);
-  const canPaste = Boolean(state?.vaultOrigin && state.proxyOrigin && state.revision && !pending);
+  const lockState = trust.data?.status;
+  const canPaste = Boolean(state?.vaultOrigin && state.proxyOrigin && state.revision && !pending && lockState === "locked");
 
   return (
     <ScrollView testID="agent-vault-panel" style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
@@ -118,6 +122,10 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
       <Text style={{ color, fontSize: 22, fontWeight: "700" }}>Agent Vault</Text>
       {!state && <Text style={{ color }}>{query.isError ? t("unavailable") : t("loading")}</Text>}
       {state && <>
+        {(lockState === "unlocked" || lockState === "mismatch" || lockState === "unavailable") &&
+          <Text accessibilityRole="alert" style={{ color, fontWeight: "700" }}>
+            {t(lockState === "unlocked" ? "lockInSettings" : lockState === "mismatch" ? "lockMismatch" : "lockUnavailable")}
+          </Text>}
         <View style={card}>
           <Text style={{ color, fontSize: 17, fontWeight: "700" }}>{t(labels[state.phase])}</Text>
           {state.bundle && <Text style={{ color }}>{t("bundle", { bundle: state.bundle })}</Text>}
@@ -158,7 +166,7 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
               name !== (device.choices.includes(selectedBundle ?? "") ? selectedBundle : device.choices[0])))}
           </View>}
           {pending ? button(t("cancel"), () => manageRequest("cancel"), false, true)
-            : button(t("prepare"), () => manageRequest("start"), false, true)}
+            : button(t("prepare"), () => manageRequest("start"), lockState !== "locked", true)}
         </View>}
         <View style={card}>
           {button(showPaste ? t("closePaste") : t("pasteOption"), () => {

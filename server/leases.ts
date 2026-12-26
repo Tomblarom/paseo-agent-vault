@@ -69,6 +69,10 @@ export class Leases {
     if (!this.journal || this.recoveryFailed || this.closed) throw new VaultError("Approval storage is unavailable.");
     return this.journal.loadApprovalPins();
   }
+  createApprovalPins(pins: unknown) {
+    if (!this.journal || this.recoveryFailed || this.closed) throw new VaultError("Approval storage is unavailable.");
+    return this.journal.createApprovalPins(pins);
+  }
   setPaseo(paseo: PaseoApi) { this.paseo = paseo; }
   noteDelivery(agentId: string, workspace: string, delivers: boolean) {
     this.delivery.set(agentId, { workspace, delivers });

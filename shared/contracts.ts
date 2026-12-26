@@ -89,3 +89,16 @@ export const testConnection = defineRpc({
   name: "vault.test-connection", input: z.object({}),
   output: z.array(z.object({ step: z.string(), ok: z.boolean(), message: z.string(), checked: z.boolean().default(true) })),
 });
+
+const lockView = z.object({
+  status: z.enum(["setup", "unlocked", "locked", "mismatch", "unavailable"]),
+  revision: z.string().nullable(),
+  message: z.string().optional(),
+});
+export type LockView = z.output<typeof lockView>;
+export const getLock = defineRpc({ name: "vault.lock-status", input: z.strictObject({}), output: lockView });
+export const createLock = defineRpc({
+  name: "vault.lock-settings",
+  input: z.strictObject({ revision: z.string().min(1).max(256) }),
+  output: lockView,
+});

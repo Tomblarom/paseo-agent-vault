@@ -87,18 +87,27 @@ were not tested. The token approval path does not require an OIDC provider.
 [Infisical OIDC Auth](https://infisical.com/docs/documentation/platform/identities/oidc-auth/general)
 · [Live results and plan limits](passkey-feasibility.md)
 
-## Confirm settings on the Paseo host
+## Lock the connection in Paseo
 
 1. In the plugin's **Connection** settings, expand **Passkey settings**. Enter
    issuer, client ID, project ID, identity ID, default bundle and any other
    allowed bundles. Save the settings.
-2. On the daemon host, under its `PASEO_HOME`, find the plugin directory
-   `plugin-data/agent-vault`. Paseo creates this directory on plugin startup.
-   Save `approval.json` in that directory, accessible only to the daemon OS
-   user (mode 0600 on Unix). Select **Copy approval.json** in the plugin
-   settings to copy the format below. Check the addresses, identity,
-   bundle names and duration against your provider and Vault before saving
-   the host file. No token or client secret belongs in it.
+2. Check the addresses, identity, bundles and duration against your provider
+   and Vault. Select **Lock these settings**. Before the first lock, anyone
+   with daemon access can lock other values. Administrators can pre-provision
+   the file before exposing the daemon to other clients.
+3. Select **Test connection**. It checks the lock, discovery, Vault, and proxy
+   separately. Approve a short test workspace session to verify the identity
+   and bundle grant. The panel shows the requested bundle and duration first.
+
+## Pre-provision the lock
+
+On the daemon host, under its `PASEO_HOME`, find the plugin directory
+`plugin-data/agent-vault`. Paseo creates this directory on plugin startup.
+Save `approval.json` there and make it readable only by the daemon OS user
+(mode 0600 on Unix). No token or client secret belongs in it. Enter matching
+values in the plugin settings. For token-only setup, omit the issuer, client,
+identity, project and bundle fields. For example, a passkey setup uses:
 
    ```json
    {
@@ -123,13 +132,10 @@ were not tested. The token approval path does not require an OIDC provider.
    verification, or token endpoints must have that exact origin in
    `endpointOrigins`. Keep issuer and Vault HTTPS for day-to-day use.
 
-3. Select **Test connection** in Paseo. It checks the saved trust settings,
-   discovery, Vault, and proxy separately. Approve a short test workspace
-   session to confirm the identity's claims and bundle grant. The panel
-   shows the requested bundle and duration before opening approval.
-
 The host file prevents clients that can write Paseo settings from redirecting
-authorization or moving the approved bundle and duration. An administrator
-who changes these values must update the file and settings. Existing leases
+authorization or moving the approved bundle and duration. A settings mismatch blocks new approvals. Change or remove the lock by editing
+or deleting the file on the host. To add passkeys to a previously locked
+token-only setup, update the host file or remove it and lock the complete
+settings again. Existing leases
 keep their original deadlines. Pending device requests are discarded on
 plugin reload or restart. See the [security review](security-review.md).

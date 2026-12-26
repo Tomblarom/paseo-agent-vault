@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { mkdir, lstat, open, readdir, realpath, rename, unlink } from "node:fs/promises";
+import { link, mkdir, lstat, open, readdir, realpath, rename, unlink } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -97,6 +97,29 @@ export class Journal {
     return this.readJson("approval.json", 16_384);
   }
 
+  async createApprovalPins(pins: unknown): Promise<boolean> {
+    await this.checkDirectory();
+    const data = JSON.stringify(pins) + "\n";
+    if (Buffer.byteLength(data) > 16_384) throw new Error("Approval file size limit exceeded");
+    const staged = path.join(this.directory, ".approval-" + randomUUID());
+    const file = await open(staged, "wx", 0o600);
+    try {
+      await file.writeFile(data);
+      await file.sync();
+      await file.close();
+      // Publish a complete file exclusively, including against a concurrent host write.
+      await link(staged, path.join(this.directory, "approval.json"));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    } finally {
+      await file.close().catch(() => undefined);
+      await unlink(staged);
+      await this.syncDirectory();
+    }
+  }
+
   async recover(): Promise<JournalState> {
     const state = await this.load();
     const pending = new Map(state.pending.map(lease => [lease.token, lease]));
@@ -169,17 +192,16 @@ export class Journal {
       prepared = true;
       await file.close();
       await rename(staged, path.join(this.directory, "leases.json"));
-      if (process.platform !== "win32") {
-        const parent = await open(this.directory, constants.O_RDONLY | constants.O_DIRECTORY | (constants.O_NOFOLLOW ?? 0));
-        try {
-          await parent.sync();
-        } finally {
-          await parent.close();
-        }
-      }
+      await this.syncDirectory();
     } finally {
       await file.close().catch(() => undefined);
       if (!prepared) await unlink(staged).catch(() => undefined);
     }
+  }
+
+  private async syncDirectory() {
+    if (process.platform === "win32") return;
+    const parent = await open(this.directory, constants.O_RDONLY | constants.O_DIRECTORY | (constants.O_NOFOLLOW ?? 0));
+    try { await parent.sync(); } finally { await parent.close(); }
   }
 }

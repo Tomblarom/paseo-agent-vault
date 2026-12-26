@@ -17,12 +17,15 @@ Same-user host processes, trusted plugins, and shared files remain within the ho
 
 See the [feasibility findings](passkey-feasibility.md) and [administrator setup](passkey-setup.md).
 
-- Provision an owner-only configuration on the daemon host before enabling
-  OAuth. Pin the exact issuer, client ID, Vault origin, project and identity IDs,
-  allowed bundle names, duration limits, and proxy destination and trust policy.
-  Settings may show these values and report a mismatch. A host-side administrator
-  must initialize or replace the pins. Automatically pinning the first settings
-  values would let an authenticated daemon client race the initial setup.
+- The user reviews the saved settings and explicitly locks them through the
+  UI, or an administrator pre-provisions an owner-only file on the host.
+  Pin the issuer, client ID, Vault origin, project and identity IDs, bundle
+  names, duration limits, and proxy destination and trust policy. The lock
+  RPC accepts only the reviewed settings revision. It creates the file
+  exclusively. Once it exists, changing or removing it requires host access.
+  A mismatch blocks new approvals. Before the first lock, a daemon client
+  could lock other values. Review the saved values before confirming, and
+  pre-provision the file where control of initial setup matters.
   Require HTTPS for the passkey flow outside a loopback fixture. Validate discovery's exact issuer and the destinations of every
   credential-bearing request, and reject redirects on those requests. Keep
   issuer-discovered endpoints on a pinned origin or explicitly pin additional

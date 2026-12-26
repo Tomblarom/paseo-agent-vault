@@ -1,11 +1,13 @@
 import { useRpc, useSettings, useTranslation, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { copyText, SettingsAction, SettingsCard, SettingsInput, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { SettingsAction, SettingsCard, SettingsInput, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text } from "react-native";
-import { settings, testConnection, type VaultSettings } from "../shared/contracts";
+import { createLock, getLock, settings, testConnection, type VaultSettings } from "../shared/contracts";
+import { formatDuration } from "../shared/duration";
 import { messages } from "./messages";
 
-export function VaultPreferences({ theme }: PluginSurfaceProps) {
+export function VaultPreferences({ theme, host }: PluginSurfaceProps) {
   const document = useSettings(settings);
   const { t } = useTranslation(messages);
   const [error, setError] = useState("");
@@ -14,18 +16,24 @@ export function VaultPreferences({ theme }: PluginSurfaceProps) {
       {document.status === "loading" ? t("settingsLoading") : t("settingsUnavailable")}
     </Text>;
   }
-  return <Form key={document.revision} values={document.values} saving={document.saving} color={theme.colors.foreground}
+  return <Form key={document.revision} revision={document.revision} hostId={host.id}
+    values={document.values} saving={document.saving} color={theme.colors.foreground}
     error={error} save={values => {
       setError("");
       void document.save(values, document.revision).then(ok => { if (!ok) setError(t("settingsFailed")); });
     }} />;
 }
 
-function Form({ values, saving, error, save, color }: {
-  values: VaultSettings; saving: boolean; error: string; save: (values: VaultSettings) => void; color: string;
+function Form({ revision, hostId, values, saving, error, save, color }: {
+  revision: string; hostId: string; values: VaultSettings; saving: boolean; error: string;
+  save: (values: VaultSettings) => void; color: string;
 }) {
   const { t } = useTranslation(messages);
   const test = useRpc(testConnection);
+  const lockStatus = useRpc(getLock);
+  const lock = useRpc(createLock);
+  const trust = useQuery({ queryKey: ["agent-vault", "settings-lock", hostId, revision],
+    queryFn: () => lockStatus({}), refetchInterval: 2000, retry: false });
   const [draft, setDraft] = useState({
     ...values, approvalMinutes: String(values.approvalMinutes),
     graceMinutes: String(values.graceMinutes), reminderMinutes: String(values.reminderMinutes),
@@ -36,7 +44,8 @@ function Form({ values, saving, error, save, color }: {
   const [advanced, setAdvanced] = useState(false);
   const [testing, setTesting] = useState(false);
   const [checks, setChecks] = useState<{ step: string; message: string; ok: boolean; checked?: boolean }[]>([]);
-  const [copyStatus, setCopyStatus] = useState("");
+  const [locking, setLocking] = useState(false);
+  const [lockMessage, setLockMessage] = useState("");
   const updateText = (key: "vaultUrl" | "proxyAddress" | "caFingerprint" | "approvalMinutes" | "graceMinutes" |
     "reminderMinutes" | "issuer" | "clientId" | "vaultProjectId" | "vaultIdentityId" | "defaultBundle" | "allowedBundles") =>
     (text: string) => setDraft(previous => ({ ...previous, [key]: text }));
@@ -49,19 +58,17 @@ function Form({ values, saving, error, save, color }: {
     setInvalid(!parsed.success);
     if (parsed.success) save(parsed.data);
   };
-  const copyPins = async () => {
-    const {
-      issuer, clientId, vaultUrl, proxyAddress, caFingerprint, allowPublicPlainHttp, vaultProjectId, vaultIdentityId,
-      defaultBundle, allowedBundles, approvalMinutes, graceMinutes,
-    } = values;
+  const lockSettings = async () => {
+    setLocking(true);
+    setLockMessage("");
     try {
-      await copyText(JSON.stringify({
-        issuer, clientId, vaultUrl, proxyAddress, caFingerprint, allowPublicPlainHttp, vaultProjectId, vaultIdentityId,
-        defaultBundle, allowedBundles, approvalMinutes, graceMinutes, endpointOrigins: [],
-      }, null, 2));
-      setCopyStatus(t("copiedPins"));
-    } catch { setCopyStatus(t("copyUnavailable")); }
+      const result = await lock({ revision });
+      if (result.message) setLockMessage(result.message);
+      await trust.refetch();
+    } catch { setLockMessage(t("actionFailed")); }
+    finally { setLocking(false); }
   };
+  const lockState = trust.data?.status;
   return <>
     <SettingsSection title={t("connection")}>
       <SettingsCard>
@@ -93,11 +100,32 @@ function Form({ values, saving, error, save, color }: {
         </>}
         <SettingsAction label={t("saveSettings")} actionLabel={t("save")} disabled={saving} onPress={submit}
           error={invalid ? t("invalidSettings") : error || undefined} />
-        <Text style={{ color }}>{t("pinSetup")}</Text>
-        <SettingsAction label={t("exportPins")} actionLabel="Copy approval.json"
-          disabled={!values.vaultUrl || !values.proxyAddress}
-          onPress={() => void copyPins()} />
-        {copyStatus && <Text style={{ color }} accessibilityLiveRegion="polite">{copyStatus}</Text>}
+        {(lockState === "mismatch" || lockState === "unavailable" || trust.isError) &&
+          <Text accessibilityRole="alert" style={{ color, fontWeight: "700" }}>
+            {t(lockState === "mismatch" ? "lockMismatch" : "lockUnavailable")}
+          </Text>}
+        {lockState === "locked" && <Text style={{ color }}>{t("lockedSettings")}</Text>}
+        {lockState === "setup" && trust.data?.message && <Text style={{ color }}>{trust.data.message}</Text>}
+        {lockState === "unlocked" && <>
+          <Text style={{ color, fontWeight: "700" }}>{t("lockReview")}</Text>
+          <Text style={{ color }}>{t("destination", { vault: values.vaultUrl, proxy: values.proxyAddress })}</Text>
+          <Text style={{ color }}>{t("fingerprint")}: {values.caFingerprint || t("lockAutomaticCa")}</Text>
+          {values.allowPublicPlainHttp && <Text style={{ color }}>{t("publicHttp")} · {t("publicHttpHint")}</Text>}
+          <Text style={{ color }}>{t("lockTime", { window: formatDuration(values.approvalMinutes),
+            grace: formatDuration(values.graceMinutes) })}</Text>
+          {values.issuer ? <>
+            <Text style={{ color }}>{t("issuer")}: {values.issuer}</Text>
+            <Text style={{ color }}>{t("clientId")}: {values.clientId}</Text>
+            <Text style={{ color }}>{t("projectId")}: {values.vaultProjectId}</Text>
+            <Text style={{ color }}>{t("identityId")}: {values.vaultIdentityId}</Text>
+            <Text style={{ color }}>{t("defaultBundle")}: {values.defaultBundle}</Text>
+            {values.allowedBundles.length > 0 && <Text style={{ color }}>{t("otherBundles")}: {values.allowedBundles.join(", ")}</Text>}
+          </> : <Text style={{ color }}>{t("lockTokenOnly")}</Text>}
+          <SettingsAction label={t("lockFirstWarning")} actionLabel={t("lockConfirm")}
+            disabled={locking || saving || trust.data?.revision !== revision}
+            onPress={() => void lockSettings()} />
+        </>}
+        {lockMessage && <Text accessibilityRole="alert" style={{ color }}>{lockMessage}</Text>}
         <SettingsAction label={t("testHint")} actionLabel={testing ? t("testing") : t("test")} disabled={testing || saving}
           onPress={() => {
             setTesting(true);
