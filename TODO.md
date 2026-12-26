@@ -4,7 +4,7 @@
 
 Maintainer request of 2026-12-26: pasting a session token is too cumbersome and unsafe for daily use. Target: tap the notification, approve, confirm the passkey. At most three actions on a phone, no token, no copying, no lifetime choice. Pasting stays as a collapsed fallback. Publishing v0.2.0 and pointing the registry review to it are approved.
 
-Phase 1 is blocked by the required Agent Vault permissions. See the [feasibility report](docs/passkey-feasibility.md).
+The maintainer accepted Agent Vault Member with an explicit bundle grant. See the [feasibility report](docs/passkey-feasibility.md) for the remaining approval requirements.
 
 - [ ] Prove on disposable instances: OAuth device grant (RFC 8628) at a real OIDC provider, Infisical machine identity with OIDC auth, finite Agent Vault session, all without a license. Report any step that needs one instead of working around it
 - [ ] One approval button, code comparison, one pending request per workspace with short validity and immutable package and duration
@@ -12,6 +12,11 @@ Phase 1 is blocked by the required Agent Vault permissions. See the [feasibility
 - [ ] Settings for issuer, client ID, Vault project, identity and default package, with a connection test
 - [ ] German and English interface where Paseo supports it
 - [ ] Failure tests (wrong user, denied, expired, started twice, restart mid-flow), real Claude and Codex agents, independent security review, release
+- [ ] Audit the plugin's Paseo and Infisical interfaces against public documentation. Document and version-check any unavoidable undocumented behavior. Draft upstream proposals without submitting them.
+- [ ] Guide a first-time operator through an empty Paseo daemon and Vault using only the README and UI. Cover self-hosted and Cloud setup, and label untested plan or deployment behavior.
+- [ ] Test a second standards-compatible device-flow provider. Check widely available public providers against their official documentation for a suitable ID token, with untested claims marked as such.
+- [ ] Keep setup usable with only a pasted Vault session token. Add clipboard paste and a documented Vault navigation link where available. Show the maximum accepted lifetime, reject and self-revoke over-long new sessions, and preserve existing lease deadlines during upgrades.
+- [ ] Check for native session lifetime enforcement and monitoring, then maintained external options. If needed, add a portable optional watchdog with an Agent Vault Admin identity, a generic webhook, durable per-session detection, heartbeat, tests, and a Compose example. Keep the plugin usable independently.
 
 ## Done: first public release
 

@@ -1,18 +1,25 @@
 # Passkey approval feasibility for 0.2.0
 
-The required least-privilege role is unavailable in Infisical v0.167.31.
+Infisical v0.167.31 has no creation-only role for Agent Vault.
 Infisical's generic project-role API requires the RBAC entitlement to create
 custom roles. Agent Vault itself evaluates only two permission sets: built-in
 Admin and Member. It evaluates custom roles as Member even if their stored
-rules are different. A license alone therefore cannot provide the proposed
-creation-only role in this version. Phase 1 stopped at this gate. A fresh
-license-free Vault fixture was started, then removed. The Authentik passkey
-flow, OIDC exchange, session creation, and proxy call were not exercised in
-this run. The settings below are an admin setup basis for a future feasibility
-test. The fixture teardown began before the API readiness check completed.
+rules are different. Phase 1 continued using the built-in Member role with
+one bundle grant after the maintainer accepted that permission model.
 [Project-role license check][role-license] · [Agent Vault role evaluation][role-policy] · [Upstream role tests][role-tests]
 
-## Provider settings to verify
+The disposable end-to-end run succeeded from an Authentik virtual passkey
+through OIDC login and an Infisical-issued session to the HTTPS proxy. The
+tested Authentik flow used explicit consent, which adds an action. Authentik
+did not display the comparison code. The maintainer approved Phase 2 with
+fresh passkey confirmation as approval and no separate consent stage. That
+variant still needs acceptance testing. All services used pinned disposable
+images and loopback listeners. The provider and Vault API used HTTP within
+the fixture. The sample service request used HTTPS with Vault's verified
+proxy CA. A scan of the container logs found no JWT-shaped strings, session
+token-shaped strings, or exact proxy token.
+
+## Authentik settings and observed behavior
 
 - Register a dedicated **public** client. Enable the OAuth 2.0 Device
   Authorization Grant and request only `openid` plus a dedicated scope if
@@ -20,42 +27,62 @@ test. The fixture teardown began before the API readiness check completed.
   (target 5 minutes or less), asymmetric signing such as RS256, and the
   provider's published JWKS. Require an exact discovery issuer, the dedicated
   client ID as the audience, and a stable subject or a dedicated signed
-  approver-group claim. Omit `offline_access` and disable refresh for this
-  client where supported. Verify that the device exchange issues no refresh
-  token. Access tokens and refresh tokens are unnecessary for the Vault login.
+  approver-group claim. In Authentik 2026.11.1 the tested client used the device
+  grant only, the `openid` scope only, a per-provider issuer, an RSA signing key
+  published through JWKS, and no additional claims in the ID token. **Access
+  code validity** and **Access token validity** were both `minutes=5`. The ID
+  token was RS256 with a lifetime of 300 seconds, matching issuer and audience,
+  and Authentik issued no refresh token. Device responses advertised a 300-second
+  lifetime and a 5-second polling interval.
   [RFC 8628][device-rfc] · [Authentik signing and scopes][authentik-oauth]
 - In Authentik, create a flow with designation **Stage Configuration** and
   authentication **Require authentication**, then select it under **System →
   Brands → Default code flow** for the active brand. Assign an application
-  access policy for the permitted approvers, enable WebAuthn with user
-  verification in the authentication flow, enroll a discoverable credential,
-  and require a fresh passkey confirmation for each approval, including with
-  an existing browser session. Set a clear application and consent name.
-  Reject extra scopes and grants where the provider allows it. The exact
-  reauthentication and consent sequence still needs a mobile test.
+  access policy for the permitted approvers. The fixture enrolled a discoverable
+  passkey with user verification required. The application's **Authorization
+  flow** required an authenticated browser and used an **Authenticator
+  Validation** stage with only WebAuthn, user verification required, **Last
+  authentication threshold** set to `seconds=0`, and **Not configured action**
+  set to deny. A **Consent** stage set to **Always require** followed.
+  In a Chromium mobile viewport (390 × 844), two requests in the same signed-in
+  browser returned `authorization_pending` before passkey confirmation and
+  completed only after a fresh virtual WebAuthn assertion and the Consent
+  **Continue** tap. That is two provider actions per request. Including the
+  proposed notification tap and Agent Vault Approve tap would make four.
+  The fixture did not exercise a native phone notification or OS passkey prompt.
   [Authentik device flow][authentik-device] · [Authentik WebAuthn setup][authentik-passkey]
-- Authentik documents that `verification_uri_complete` prefills the user
-  code. This does not establish that the same code remains visible on the
-  final confirmation page. The phone test must verify that the code beside
-  the Agent Vault button also appears before provider approval. No setting
-  for that behavior was verified. Reject providers or flows that fail this
-  check. [Authentik device flow][authentik-device] · [RFC 8628 §3.3.1][device-code]
+- Authentik's `verification_uri_complete` contained the issued user code.
+  Opening it skipped the code-entry page. The code was absent from the WebAuthn,
+  Consent, and success screens in both runs. The built-in Consent header names
+  the application and the success challenge carries no user-code field. No
+  supported setting to display this code was found for this flow.
+  [Authentik device entry implementation][authentik-entry] · [Authentik finish implementation][authentik-finish] · [RFC 8628 §3.3.1][device-code]
 
 ## Infisical settings and permission limits
 
-- Create a dedicated machine identity with OIDC Auth only. Set the OIDC
-  discovery URL, exact bound issuer, bound audience equal to the client ID,
-  and an exact stable bound subject for a single approver or bound claims
-  with the dedicated group value. Restrict its trusted source addresses where
-  practical. Set both `accessTokenTTL` and `accessTokenMaxTTL` to at most
-  300 seconds. Start with `accessTokenNumUsesLimit: 1` for the one
-  authenticated session-creation call. Test that limit and revocation before
-  accepting it. The identity-token revocation endpoint takes the token in
-  the body of `POST /api/v1/auth/token/revoke`. Discard credentials after use
-  regardless of the revocation outcome. The initial OIDC exchange uses
-  `POST /api/v1/auth/oidc-auth/login` with `identityId` and the signed
-  `jwt`. Infisical can audit decoded OIDC claims, so keep claims minimal and
-  omit unnecessary personal data. [OIDC Auth routes][oidc-router] · [Identity token revocation route][token-router]
+- Create a dedicated machine identity with organization role **No Access** and
+  **OIDC Auth** as its only authentication method. In v0.167.31, set **OIDC
+  Discovery URL** to the discovery base, without a trailing slash or
+  `/.well-known/openid-configuration`. Infisical appends that path. Set
+  **Issuer** to the exact discovery document's `issuer`, including its
+  trailing slash if present. Set **Audiences** to the public client ID and
+  **Subject** to the expected approver's stable `sub`. The test used that
+  exact subject and empty additional Claims. Group binding was not tested.
+  Infisical needs network access to discovery and JWKS. The disposable setup
+  used its internal-IP opt-in on a loopback-only fixture with a separate
+  provider address. That opt-in is instance-wide.
+- Set **Access Token TTL** and **Access Token Max TTL** to 300 seconds and
+  **Access Token Max Number of Uses** to 1. The bound JWT was exchanged at
+  `POST /api/v1/auth/oidc-auth/login` on unlicensed self-hosted v0.167.31.
+  One bearer-authenticated request minted a 7-hour session. Reusing the
+  identity token got HTTP 401. `POST /api/v1/auth/token/revoke` with
+  `accessToken` in the body returned HTTP 200 after that use. The same
+  endpoint also revoked an unused token, whose next API request got HTTP
+  401. Multiple OIDC logins with the same still-valid ID token each issued
+  a separate one-use identity token. The use limit applies per Infisical
+  token. Infisical can audit decoded OIDC claims. The fixture requested
+  only `openid` and omitted optional profile claims. Cloud was not tested.
+  [OIDC auth guide][infisical-oidc] · [Discovery URL handling][infisical-discovery] · [OIDC Auth routes][oidc-router] · [Identity token revocation route][token-router]
 - Session minting checks `Create` on Agent Vault Sessions and checks resource
   reach separately. The minimum effective role is **Member** in the Agent
   Vault project. Grant only the intended access bundle directly to the
@@ -73,6 +100,17 @@ test. The fixture teardown began before the API readiness check completed.
   creates. A plugin request can set a fixed TTL, such as 7 hours for a 5-hour
   window and 2-hour grace, but another caller with mint permission can request
   a different TTL. [Session API validation][session-router] · [Mint service][session-service] · [Agent Vault settings][vault-settings]
+
+### Agent Vault checks on the unlicensed fixture
+
+| Check | Observed result |
+| --- | --- |
+| Bundle grant | Minting with the granted bundle returned HTTP 200. Minting with a second, ungranted bundle containing the same service returned HTTP 400. |
+| Finite session and proxy | The Member minted a 7-hour session with one use of its identity token. Session-token discovery returned the service and a finite expiry. Its timestamp was 17 ms earlier than the mint response in the final run. The proxy certificate fingerprint matched Vault's fingerprint list, and a verified HTTPS call through the pinned CLI proxy 0.46.4 reached the sample service. |
+| Unlimited session | The Member minted a session with `ttl: "never"`. Vault returned `expiresAt: null`. |
+| Member reads | `scope=mine` returned the Member's sessions without the session token or sample upstream credential. `scope=all` returned HTTP 403. The granted service's metadata was readable without its raw credential value. |
+| Variables | Listing global variables as Member returned HTTP 403. A value lookup with a nonexistent ID returned HTTP 404. Creating a global variable as Admin in the fresh project returned HTTP 400, so the value of an existing legacy variable was not tested. The release's global value route checks `ReadValue`, which the Member role lacks. [Variable service][variable-service] · [Member role rules][roles] |
+| Admin listing and revocation | An Admin user listed both Member sessions by ID, creator, label, bundle, creation time, and finite or null expiry. The list omitted session tokens. Revoking each session by ID returned HTTP 200 with a revocation timestamp. |
 
 ## Proposed plugin settings
 
@@ -111,10 +149,27 @@ native read-only session-list role in this version.
 | External read-only monitor | With a genuinely read-only API capability, an off-host monitor could poll the dedicated project's sessions and alert on IDs missing from an authenticated feed of plugin-created IDs. Handle pagination, outages, and the race between minting and publishing an ID. Vault supplies the ID and creator, but neither proves that a specific plugin instance minted the session. Labels, metadata and source alone are insufficient. Infisical v0.167.31 lacks the required read-only role, so handing the monitor an Admin token would also hand it mint permissions. |
 | Provider and Vault events | An IdP event can report authorization of the dedicated client. It cannot confirm session creation or identify the session ID. Infisical emits a session-mint audit event with session ID, actor context, bundle and expiry, which can be correlated with the plugin's IDs outside the agent machine. Self-hosted Infisical documents a license requirement for audit logs, and streaming depends on plan. Event delivery and phone alerts were not tested. [Mint audit event][session-router] · [Audit log access][audit-logs] |
 
-No monitor was built. Any future correlation depends on the integrity of the
-plugin's ID feed and on access to Vault's records. An actor who controls both
-the daemon and its outbound reporting can defeat a monitor that trusts that
-feed without another attestation.
+An off-host watchdog with a dedicated Agent Vault project Admin identity can
+enforce a policy after minting without relying on a plugin feed. Page through
+`scope=all`, match the watched machine identity by `actor.type` and `actor.id`,
+and compare `expiresAt - createdAt` with the maximum. A null expiry is
+unlimited. Revoke active violations by ID through
+`POST /api/v1/agent-vault/sessions/{sessionId}/revoke`. To notify for every
+observed new session, include closed sessions in scans and keep a durable
+record keyed by session ID. Offset pagination can shift as new sessions
+arrive or statuses change. Repeated overlapping scans reduce misses. A
+crash after webhook delivery but before recording acknowledgment can cause
+a duplicate. Exactly-once delivery would require the receiver to deduplicate
+by session ID. Even with successful polling, a session can be used before
+detection and during the proxy's revocation propagation delay. This option
+holds a standing Admin capability on the watchdog host. Agent Vault grants
+that identity permission to mint sessions as well as read and revoke them.
+No monitor was built. [List API][session-list] · [Revoke API][session-revoke] · [Proxy revocation timing][revoke-timing]
+
+Any correlation with plugin-created IDs depends on the integrity of the
+plugin's ID feed. A caller that controls both the daemon and outbound
+reporting can defeat a monitor that trusts that feed without another
+attestation.
 
 [role-license]: https://github.com/Infisical/infisical/blob/v0.167.31/backend/src/domains/platform/project-management/ce/services/project-roles/service.ts
 [role-policy]: https://github.com/Infisical/infisical/blob/v0.167.31/backend/src/domains/agent-vault/agent-vault/ee/models/agent-vault-project-roles.ts
@@ -124,10 +179,17 @@ feed without another attestation.
 [session-service]: https://github.com/Infisical/infisical/blob/v0.167.31/backend/src/ee/services/agent-vault-session/agent-vault-session-service.ts
 [vault-settings]: https://github.com/Infisical/infisical/blob/v0.167.31/backend/src/ee/routes/v1/agent-vault-routers/agent-vault-settings-router.ts
 [session-list]: https://infisical.com/docs/api-reference/endpoints/agent-vault-sessions/list
+[session-revoke]: https://infisical.com/docs/api-reference/endpoints/agent-vault-sessions/revoke
+[revoke-timing]: https://infisical.com/docs/documentation/platform/agent-vault/revoke-a-session
+[variable-service]: https://github.com/Infisical/infisical/blob/v0.167.31/backend/src/ee/services/agent-vault-variable/agent-vault-variable-service.ts
 [oidc-router]: https://github.com/Infisical/infisical/blob/v0.167.31/backend/src/domains/platform/machine-identities/ce/router/oidc-auth-router.ts
 [token-router]: https://github.com/Infisical/infisical/blob/v0.167.31/backend/src/domains/platform/machine-identities/ce/router/identity-access-token-router.ts
+[infisical-oidc]: https://infisical.com/docs/documentation/platform/identities/oidc-auth/general
+[infisical-discovery]: https://github.com/Infisical/infisical/blob/v0.167.31/backend/src/domains/platform/machine-identities/ce/clients/oidc-discovery/client.ts
 [audit-logs]: https://infisical.com/docs/documentation/platform/audit-logs
 [authentik-device]: https://docs.goauthentik.io/add-secure-apps/providers/oauth2/device_code/
+[authentik-entry]: https://github.com/goauthentik/authentik/blob/version/2026.11.1/authentik/providers/oauth2/views/device_init.py
+[authentik-finish]: https://github.com/goauthentik/authentik/blob/version/2026.11.1/authentik/providers/oauth2/views/device_finish.py
 [authentik-oauth]: https://docs.goauthentik.io/add-secure-apps/providers/oauth2/
 [authentik-passkey]: https://docs.goauthentik.io/add-secure-apps/flows-stages/stages/authenticator_webauthn/
 [device-rfc]: https://www.rfc-editor.org/rfc/rfc8628.html

@@ -49,8 +49,8 @@ request in flight. See the [security review](docs/security-review.md) for other 
 
 ## Planned passkey approval
 
-Passkey approval is blocked on the required Agent Vault permissions. With a
-public device-flow client, anyone can start a request and send you a genuine
+Passkey approval is still in feasibility testing. With a public device-flow
+client, anyone can start a request and send you a genuine
 provider link. When passkey approval is available, approve only from the
 Agent Vault page and compare its code with the one shown by the provider.
 See the [feasibility report](docs/passkey-feasibility.md).
