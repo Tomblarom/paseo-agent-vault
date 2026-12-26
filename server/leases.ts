@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PluginServerContext, PluginSettingsState } from "@getpaseo/plugin/server";
-import type { PaseoApi } from "@getpaseo/client";
+import type { PluginHandlerContext, PluginServerContext, PluginSettingsState } from "@getpaseo/plugin/server";
 import type { ProxyAgent } from "undici";
 import { minute, settings, type LeaseView, type LeaseResult } from "../shared/contracts";
 import { Journal, type JournalState, type Lease, type Notice } from "./journal";
@@ -16,6 +15,7 @@ type Runtime = {
   lastChecked: number;
 };
 type Config = PluginSettingsState<typeof settings.schema>;
+type PaseoApi = PluginHandlerContext["paseo"];
 
 export class Leases {
   private state: JournalState = { version: 1, active: [], pending: [], notices: [] };
