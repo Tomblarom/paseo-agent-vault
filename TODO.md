@@ -9,7 +9,7 @@
 - [x] Reminder before the end through Paseo notifications
 - [x] Optional workspace isolation with bubblewrap
 - [x] Settings, setup guide, error states, compact layout and dark theme
-- [ ] Automated tests and an end-to-end run on an isolated daemon
+- [x] Automated tests and an end-to-end run on an isolated daemon
 - [ ] Public repository, tagged release, registry submission
 
 ## Later

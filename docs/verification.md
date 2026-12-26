@@ -66,3 +66,44 @@ panel before taking screenshots.
   were running. Both completed their existing work and their next protected HTTP
   requests returned the approval-required response. The test read both native
   agent statuses as running after the cutoff.
+- A separate idle workspace had a one-minute soft window and one minute of grace.
+  Vault self-revocation finished about one second after the soft deadline, before
+  the hard cutoff.
+
+## Recovery
+
+- Captured both local deadlines and Vault expiration before reload and daemon
+  restart. After recovery the plugin revalidated the active session and the
+  deadlines matched exactly. Changing both settings endpoints preserved the
+  endpoints stored with the existing lease and did not move its deadlines.
+- Revoking directly at the Vault API caused the plugin to remove workspace access.
+  During a separately induced Vault API outage, the plugin withdrew access locally
+  and recorded a pending revoke. Haiku and Codex both started and completed a short
+  turn with Vault down. After restarting Vault the pending revoke cleared.
+- Installed a disposable plugin entry that throws on startup under the Agent Vault
+  installation ID. Paseo reported the failure and both real providers still started
+  and completed a short turn.
+
+## Managed installation and credential checks
+
+- Paseo acquired a pinned revision from a clean local Git clone with no
+  `node_modules`. The declared build installed locked production dependencies
+  and the plugin reached `running`. The isolated managed installation rejected a
+  session after its Vault TTL elapsed.
+- On the managed installation, both existing agents' HTTP tool calls were refused
+  before approval, returned the fixture response after approval, and were refused
+  after manual revoke. The plugin stayed loaded through those changes.
+- The verification scan compared actual disposable session tokens and their Basic
+  authentication encodings against captured RPC results and errors, agent timelines,
+  daemon and provider logs, service logs, tracked files and Git history. It also
+  checked the release images for those byte sequences. The browser check
+  inspected the rendered panel and empty input before capture.
+- TypeScript typecheck and all four automated tests passed on Linux.
+
+## Verification limits
+
+The UI test used the real web app with a narrow viewport. Native iOS and Android
+apps, mobile push delivery, and non-Linux hosts were outside the run. The local
+tool check used a loopback service because ADB was unavailable. The comparison
+sandbox was checked on its pinned 0.6.0 release. Registry submission and publication
+are pending independent review.

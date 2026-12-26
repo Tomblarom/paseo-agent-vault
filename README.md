@@ -7,7 +7,8 @@ current approval on every call, so agents can keep working when access changes.
 
 ## Setup
 
-1. Enable plugins and install Agent Vault on an authenticated Paseo 0.22.4 or newer daemon.
+1. Enable plugins on an authenticated Paseo 0.22.4 or newer daemon, and add Agent Vault
+   from its reviewed listing or Git source. Paseo prepares dependencies for Git installations.
    Keep **Paseo agent tools** enabled (`daemon.tools.enabled`, on by default). Claude Code
    and Codex can request ordinary tool permission under the configured Paseo policy.
 2. In **Settings → Plugins → Agent Vault**, enter the Vault URL and proxy address. Use HTTPS
@@ -48,6 +49,8 @@ trust boundary.
 On Linux, optionally enable **Hide the journal with Bubblewrap**. It masks the journal in
 subsequent workspace launches while preserving host networking and provider history. Existing
 processes keep their launch environment. Use the option with no other launch wrapper.
+Provider shell policies still govern network access. The Codex local-service test used
+its **Full access** mode within Bubblewrap.
 Workspace Sandbox 0.6.0 disables Paseo tools in its sandbox provider profiles, which prevents
 Agent Vault tool delivery through those profiles. Processes outside the wrapper, host-side
 Paseo operations, shared files and local sockets outside the masked paths remain part of the
