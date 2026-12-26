@@ -2,7 +2,7 @@
 
 ## Now: 0.2.0, approve with a passkey
 
-Maintainer request of 2026-12-26: pasting a session token is too cumbersome and unsafe for daily use. Target: tap the notification, approve, confirm the passkey. At most three actions on a phone, no token, no copying, no lifetime choice. Pasting stays as a collapsed fallback. Publishing v0.2.0 and pointing the registry review to it are approved.
+Maintainer request of 2026-12-26: pasting a session token is too cumbersome and unsafe for daily use. Target: tap the notification, approve, confirm the passkey. At most three actions on a phone, no token, no copying, no lifetime choice. Pasting stays as a collapsed fallback.
 
 The maintainer accepted Agent Vault Member with an explicit bundle grant. See the [feasibility report](docs/passkey-feasibility.md) for the remaining approval requirements.
 The [interface audit](docs/interface-audit.md) includes draft upstream proposals.
@@ -12,7 +12,8 @@ The [interface audit](docs/interface-audit.md) includes draft upstream proposals
 - [x] Accept a package and a short reason through `agent_vault_status`.
 - [x] Add issuer, client ID, Vault project, identity and bundle settings with a connection test.
 - [x] Localize panel and settings labels in German and English.
-- [ ] Failure tests (wrong user, denied, expired, started twice, restart mid-flow), real Claude and Codex agents, independent security review, release
+- [x] Verify wrong user, denial and expiry in controlled tests, and duplicate start and mid-flow reload on the disposable daemon.
+- [ ] Verify on a phone with a native notification and passkey prompt, run real Claude and Codex agents, and complete independent security review before release.
 - [x] Audit the plugin's Paseo and Infisical interfaces against public documentation. Record the compatibility baseline and draft upstream proposals.
 - [ ] Guide a first-time operator through an empty Paseo daemon and Vault using only the README and UI. Cover self-hosted and Cloud setup, and label untested plan or deployment behavior.
 - [x] Verify Keycloak as a second device-flow provider and document the public Microsoft Entra option and its untested limits.
@@ -37,6 +38,5 @@ The [interface audit](docs/interface-audit.md) includes draft upstream proposals
 - Improve compatibility with Workspace Sandbox when Paseo can expose selected
   plugin tools without enabling other host operations in its provider profiles.
 - Project-wide approval. It needs an explicit sharing model for workspaces, collaborators, and background work.
-- Create session from Paseo. It needs a human authorization flow that keeps session-minting credentials off the daemon.
 - Generic CLI proxying and additional MCP transports. The first release handles HTTPS and Streamable HTTP through Paseo tools, without changing harness networking or requiring a second launch wrap.
 - Optionally give each bundle its own public client and Vault identity, so approving the client for a read bundle cannot mint a manage bundle.
