@@ -25,6 +25,11 @@ const noticeSchema = z.object({
 });
 export type Notice = z.output<typeof noticeSchema>;
 
+function ownerOnly(stat: { uid: number; mode: number }, checkMode: boolean) {
+  const uid = process.getuid?.();
+  return uid === undefined || (stat.uid === uid && (!checkMode || (stat.mode & 0o077) === 0));
+}
+
 const journalSchema = z.object({
   version: z.literal(1),
   active: z.array(leaseSchema),
@@ -44,23 +49,26 @@ export class Journal {
         if (error.code !== "EEXIST") throw error;
       });
       const stat = await lstat(target);
-      if (!stat.isDirectory() || stat.uid !== process.getuid?.() ||
-          (target === directory && (stat.mode & 0o077) !== 0)) throw new Error("Unsafe journal directory");
+      if (!stat.isDirectory() || !ownerOnly(stat, target === directory)) throw new Error("Unsafe journal directory");
     }
     return new Journal(directory);
   }
 
   async load(): Promise<JournalState> {
-    const file = await open(path.join(this.directory, "leases.json"),
-      constants.O_RDONLY | constants.O_NOFOLLOW).catch(error => {
+    const name = path.join(this.directory, "leases.json");
+    const file = await (async () => {
+      const entry = await lstat(name);
+      if (!entry.isFile()) throw new Error("Unsafe journal file");
+      return open(name, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    })().catch(error => {
       if (error.code !== "ENOENT") throw error;
       return null;
     });
     if (!file) return { version: 1, active: [], pending: [], notices: [] };
     try {
       const stat = await file.stat();
-      if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.nlink !== 1 ||
-          (stat.mode & 0o077) !== 0 || stat.size > 4_194_304) throw new Error("Unsafe journal file");
+      if (!stat.isFile() || !ownerOnly(stat, true) || stat.nlink !== 1 ||
+          stat.size > 4_194_304) throw new Error("Unsafe journal file");
       return journalSchema.parse(JSON.parse(await file.readFile("utf8")));
     } finally {
       await file.close();
@@ -75,11 +83,13 @@ export class Journal {
       await file.sync();
       await file.close();
       await rename(staged, path.join(this.directory, "leases.json"));
-      const parent = await open(this.directory, constants.O_RDONLY | constants.O_DIRECTORY);
-      try {
-        await parent.sync();
-      } finally {
-        await parent.close();
+      if (process.platform !== "win32") {
+        const parent = await open(this.directory, constants.O_RDONLY | constants.O_DIRECTORY);
+        try {
+          await parent.sync();
+        } finally {
+          await parent.close();
+        }
       }
     } finally {
       await file.close().catch(() => undefined);

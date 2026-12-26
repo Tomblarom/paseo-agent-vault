@@ -227,7 +227,7 @@ export async function verifyProxy(site: Endpoints, token: string): Promise<strin
 
 export async function selfRevoke(site: Endpoints, token: string): Promise<void> {
   const result = await vaultCall(site, token, "/revoke", "POST");
-  if (result !== true && result !== null) throw new VaultError("Vault has not confirmed revocation.");
+  if (result !== true) throw new VaultError("Vault has not confirmed revocation.");
 }
 
 export function transport(site: Endpoints, token: string, ca: string): ProxyAgent {

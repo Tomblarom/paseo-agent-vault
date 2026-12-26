@@ -3,7 +3,7 @@ import { z } from "zod";
 import { approveLease, extendLease, getLease, revokeLease, settings } from "./shared/contracts";
 import { Isolation } from "./server/isolation";
 import { Leases } from "./server/leases";
-import { httpCall, httpTarget, mcpCall, VaultError } from "./server/network";
+import { httpCall, httpTarget, mcpCall, redact, VaultError } from "./server/network";
 
 const names = ["agent_vault_status", "agent_vault_http", "agent_vault_mcp"] as const;
 const instruction = "Use Agent Vault tools for protected services. Start with agent_vault_status. " +
@@ -40,10 +40,18 @@ export default function activate(server: PluginServerContext) {
         return refusal("Agent Vault approval is needed. A notice was requested.");
       }
       if (view.phase !== "active" && view.phase !== "draining") return refusal("Agent Vault access is " + view.phase + ".");
-      return {
-        text: "Approved services: " + view.services.join(", ").slice(0, 2048) +
-          (view.services.join(", ").length > 2048 ? " [response truncated]" : ""),
-      };
+      try {
+        const access = leases.getAccess(agent.workspaceId);
+        try {
+          const services = access.lease.services.map(service => service.type === "http"
+            ? service.name + " (HTTP: " + service.hosts.join(", ") + ")"
+            : service.name + " (MCP)").join("; ");
+          return { text: "Approved services: " + redact(services.slice(0, 2048)) +
+            (services.length > 2048 ? " [response truncated]" : "") };
+        } finally { access.finish(); }
+      } catch {
+        return refusal("This workspace needs a current Agent Vault approval.");
+      }
     },
   });
 

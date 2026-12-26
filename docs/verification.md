@@ -48,3 +48,21 @@ from the actual app theme. Screenshots were captured directly from the panel usi
 sample data, with an empty masked field. The fixture origin and proxy use loopback
 addresses. The browser check rejected account, host and session-token text in the
 panel before taking screenshots.
+
+## Lease transitions
+
+- The real Vault session returned its services and expiry to the plugin. The
+  workspace panel showed remaining time and the authenticated proxy was usable.
+- An extension reset the local five-minute window. A Paseo notification subscriber
+  received **Agent Vault access extended**. In the expiry scenario, the subscriber
+  received **Agent Vault access approved** and **Agent Vault approval ending soon**.
+- A manual revoke immediately returned a revoking state. On the same Claude and
+  Codex agents, provider work commands began before the revoke and
+  completed after it. The lasting work markers bracketed the final journal write:
+  Claude started about 4.6 seconds before it and finished about 27.4 seconds after;
+  Codex started about 2.2 seconds before it and finished about 29.8 seconds after.
+  Claude's next HTTP call was refused and Codex's status call reported the lost approval.
+- A one-minute approval with zero grace reached its hard cutoff while both agents
+  were running. Both completed their existing work and their next protected HTTP
+  requests returned the approval-required response. The test read both native
+  agent statuses as running after the cutoff.

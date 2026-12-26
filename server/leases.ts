@@ -240,9 +240,9 @@ export class Leases {
     void runtime.dispatcher.destroy().catch(() => undefined);
   }
 
-  private async withdraw(lease: Lease, alreadyEnded = false) {
+  private async withdraw(lease: Lease) {
     this.closeRuntime(lease.id);
-    const pending = alreadyEnded || lease.expiresAt <= Date.now() ? this.state.pending : [...this.state.pending, lease];
+    const pending = lease.expiresAt <= Date.now() ? this.state.pending : [...this.state.pending, lease];
     await this.commit({
       ...this.state, active: this.state.active.filter(item => item.id !== lease.id), pending,
     });
@@ -310,7 +310,7 @@ export class Leases {
       const result = await discover(lease.site, lease.token);
       if (!result || result.expiresAt <= Date.now()) {
         await this.serial(async () => {
-          if (this.active(lease.workspaceId)?.id === lease.id) await this.withdraw(lease, true);
+          if (this.active(lease.workspaceId)?.id === lease.id) await this.withdraw(lease);
         });
         return;
       }
