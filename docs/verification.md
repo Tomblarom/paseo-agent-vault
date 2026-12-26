@@ -59,6 +59,45 @@ Repository creation, submission and publication are pending.
 The automated transport and state-machine tests use scripted responses and a
 controlled clock. The live transport check called the broker's network functions
 directly. Provider delivery and native mobile app builds were outside this run.
-The earlier provider runs are historical reports, not part of this verification.
+The dated real-agent rerun below is separate from the independent review.
 The underlying Vault proxy's timing can vary with its poll interval. See
 [design](design.md) and [security review](security-review.md) for trust boundaries.
+
+## 2026-12-26 release-candidate run
+
+Tested code commit `36be0b1` on a fresh isolated Paseo 0.22.4 daemon with the
+disposable Infisical v0.167.31 server and 0.46.4 proxy. One Claude Haiku 4.5
+agent and one Codex GPT-5.6 Luna agent stayed in the same workspace throughout.
+The fixture used Claude's `bypassPermissions` and Codex's `full-access` mode
+for its short commands. The holds wrote disposable start and finish markers.
+
+- Both agents' HTTP tool calls were refused without approval and returned the
+  protected fixture response after approval.
+- With a one-minute soft window and one minute of grace, both work commands
+  started before the soft deadline and were still running when the workspace
+  entered the draining state. Both agents then successfully made protected
+  calls in those turns. A future heartbeat supplied idle inventory for each
+  agent. After the turns finished, access was withdrawn before the hard cutoff.
+- Manual revoke took place after both work commands started and before either
+  finished. Both commands finished and both protected calls were refused.
+  A fresh approval restored the protected calls on the same agents without a
+  daemon restart or plugin reload.
+- The real web app supplied the three active-approval panel captures. Each
+  shows sample services and remaining time, an empty paste field, and the
+  default 5 h window and 2 h grace. The capture excludes the surrounding host
+  and workspace chrome.
+- Suspending the disposable Vault API paused the lease. The web panel showed
+  **Access paused** and both agents received the pause refusal. After the API
+  returned, both agents made protected calls on the existing approval and its
+  hard deadline matched the pre-outage value. A second outage lasted through
+  the hard cutoff. After service returned, both agents' protected calls were
+  refused and the journal had no active or pending lease.
+- Typecheck and all 16 tests passed. The test run scanned tracked files, Git
+  history and isolated test output for credential bytes and text identifiers.
+  That scan could not detect text rendered into screenshots.
+- The desktop and dark captures were retaken from an active disposable approval.
+  The pointer was moved away, focus was cleared, and the panel was captured after
+  a delay. All four release PNGs were then opened and inspected in full in an
+  image viewer. The three panels show sample services, loopback addresses,
+  remaining time, and empty token fields. No hover cards, machine names, local
+  paths, or account details were visible. The fourth PNG is the shield icon.

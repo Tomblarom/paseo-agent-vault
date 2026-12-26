@@ -5,8 +5,14 @@ Infisical Agent Vault holds the service credentials. Agents keep running when ac
 
 ## Setup
 
-1. Install the plugin on an authenticated Paseo 0.22.4 or newer daemon with agent
-   tools enabled. Git installation requires npm and Node.js 22.19 or newer.
+1. Add Agent Vault in **Settings → Plugins**, or run the command below on an
+   authenticated Paseo 0.22.4 or newer daemon with agent tools enabled.
+   Git installation requires npm and Node.js 22.19 or newer.
+
+   ```bash
+   clear
+   paseo plugin install github:Tomblarom/paseo-agent-vault
+   ```
 2. In **Settings → Plugins → Agent Vault**, enter the Vault URL and proxy address.
    Use HTTPS or a trusted private network. If the app blocks the plugin, select
    **Allow on this device**.
