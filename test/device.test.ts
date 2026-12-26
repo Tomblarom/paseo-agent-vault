@@ -20,6 +20,7 @@ async function setup(t: TestContext) {
   let origin = "";
   let disclosures = 0;
   let providerStarts = 0;
+  let pasteInProgress = false;
   const minted: { accessBundle: string; ttl: string }[] = [];
   const installed: string[] = [];
   const fixtures = createServer(async (req, res) => {
@@ -31,6 +32,7 @@ async function setup(t: TestContext) {
       issuer: origin + "/issuer",
       device_authorization_endpoint: origin + "/device",
       token_endpoint: origin + "/token",
+      jwks_uri: origin + "/keys",
     });
     if (req.url === "/device") {
       providerStarts++;
@@ -80,8 +82,10 @@ async function setup(t: TestContext) {
     caFingerprint: "", vaultProjectId: projectId, vaultIdentityId: identityId,
     defaultBundle: "read", allowedBundles: ["manage"], approvalMinutes: 300, graceMinutes: 120,
   };
+  let hostPins: unknown = pins;
   const leases = {
-    async approvalPins() { return pins; },
+    approvalInProgress() { return pasteInProgress; },
+    async approvalPins() { return hostPins; },
     async approve(_workspace: string, _revision: string, token: string, trusted: { bundle: string }) {
       if (token !== sessionMarker) disclosures++;
       installed.push(trusted.bundle);
@@ -96,6 +100,8 @@ async function setup(t: TestContext) {
   });
   return { devices, pins, minted, installed,
     setMode: (next: typeof mode) => { mode = next; }, setWindow: (next: number) => { window = next; },
+    setPasteInProgress: (next: boolean) => { pasteInProgress = next; },
+    setHostPins: (next: unknown) => { hostPins = next; },
     providerStarts: () => providerStarts,
     safe: (value: unknown) => !JSON.stringify(value).includes(marker) && !JSON.stringify(value).includes(sessionMarker),
     errors: () => disclosures,
@@ -132,6 +138,9 @@ test("keeps the original request and mints exactly the requested bundle with the
 test("rejects unlisted bundles and altered settings before contacting the provider", async t => {
   const f = await setup(t);
   assert.equal((await f.devices.start(workspaceId, "Fixture", "other")).status, "blocked");
+  f.setPasteInProgress(true);
+  assert.match((await f.devices.start(workspaceId, "Fixture")).message ?? "", /already being checked/);
+  f.setPasteInProgress(false);
   f.devices.update({
     status: "ready", revision: "tampered", values: settings.schema.parse({ ...f.pins, issuer: "https://id.example.com" }),
   });
@@ -139,6 +148,7 @@ test("rejects unlisted bundles and altered settings before contacting the provid
   assert.match(result.message ?? "", /do not match/);
   assert.equal(f.providerStarts(), 0);
   assert.equal(f.minted.length, 0);
+  assert.deepEqual((await f.devices.test()).map(step => step.step), ["Host trust"]);
 });
 
 test("drops denied, wrong, canceled, expired and stopped requests without minting", async t => {
@@ -164,4 +174,20 @@ test("drops denied, wrong, canceled, expired and stopped requests without mintin
   assert.equal(f.devices.view(workspaceId).verificationUrl, null);
   assert.equal(f.minted.length, 0);
   assert.equal(f.errors(), 0);
+});
+
+test("requires host pins for paste even when passkey setup is empty", async t => {
+  const f = await setup(t);
+  const addresses = {
+    vaultUrl: f.pins.vaultUrl, proxyAddress: f.pins.proxyAddress, approvalMinutes: 300, graceMinutes: 120,
+  };
+  f.setHostPins(undefined);
+  f.devices.update({ status: "ready", revision: "sample", values: settings.schema.parse(addresses) });
+  await assert.rejects(f.devices.pasteSite(), /approval.json/);
+  f.setHostPins(addresses);
+  assert.equal((await f.devices.pasteSite()).vault, addresses.vaultUrl);
+  f.devices.update({
+    status: "ready", revision: "changed", values: settings.schema.parse({ ...addresses, vaultUrl: "https://vault.example.com" }),
+  });
+  await assert.rejects(f.devices.pasteSite(), /do not match/);
 });

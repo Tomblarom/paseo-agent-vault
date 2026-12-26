@@ -95,8 +95,8 @@ were not tested. The token approval path does not require an OIDC provider.
 2. On the daemon host, under its `PASEO_HOME`, find the plugin directory
    `plugin-data/agent-vault`. Paseo creates this directory on plugin startup.
    Save `approval.json` in that directory, accessible only to the daemon OS
-   user (mode 0600 on Unix). Select **Copy approval.json** in the saved
-   passkey settings to copy the format below. Check the addresses, identity,
+   user (mode 0600 on Unix). Select **Copy approval.json** in the plugin
+   settings to copy the format below. Check the addresses, identity,
    bundle names and duration against your provider and Vault before saving
    the host file. No token or client secret belongs in it.
 
@@ -107,6 +107,7 @@ were not tested. The token approval path does not require an OIDC provider.
      "vaultUrl": "https://app.infisical.com",
      "proxyAddress": "https://proxy.example.com:17323",
      "caFingerprint": "",
+     "allowPublicPlainHttp": false,
      "vaultProjectId": "37000000-0000-4000-8000-000000000001",
      "vaultIdentityId": "37000000-0000-4000-8000-000000000002",
      "defaultBundle": "read",

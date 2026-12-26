@@ -35,7 +35,7 @@ function Form({ values, saving, error, save, color }: {
   const [oauth, setOAuth] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [checks, setChecks] = useState<{ step: string; message: string; ok: boolean }[]>([]);
+  const [checks, setChecks] = useState<{ step: string; message: string; ok: boolean; checked?: boolean }[]>([]);
   const [copyStatus, setCopyStatus] = useState("");
   const updateText = (key: "vaultUrl" | "proxyAddress" | "caFingerprint" | "approvalMinutes" | "graceMinutes" |
     "reminderMinutes" | "issuer" | "clientId" | "vaultProjectId" | "vaultIdentityId" | "defaultBundle" | "allowedBundles") =>
@@ -51,12 +51,12 @@ function Form({ values, saving, error, save, color }: {
   };
   const copyPins = async () => {
     const {
-      issuer, clientId, vaultUrl, proxyAddress, caFingerprint, vaultProjectId, vaultIdentityId,
+      issuer, clientId, vaultUrl, proxyAddress, caFingerprint, allowPublicPlainHttp, vaultProjectId, vaultIdentityId,
       defaultBundle, allowedBundles, approvalMinutes, graceMinutes,
     } = values;
     try {
       await copyText(JSON.stringify({
-        issuer, clientId, vaultUrl, proxyAddress, caFingerprint, vaultProjectId, vaultIdentityId,
+        issuer, clientId, vaultUrl, proxyAddress, caFingerprint, allowPublicPlainHttp, vaultProjectId, vaultIdentityId,
         defaultBundle, allowedBundles, approvalMinutes, graceMinutes, endpointOrigins: [],
       }, null, 2));
       setCopyStatus(t("copiedPins"));
@@ -76,11 +76,6 @@ function Form({ values, saving, error, save, color }: {
           <SettingsInput label={t("defaultBundle")} initialValue={draft.defaultBundle} onChangeText={updateText("defaultBundle")} />
           <SettingsInput label={t("otherBundles")} hint={t("bundleHint")}
             initialValue={draft.allowedBundles} onChangeText={updateText("allowedBundles")} />
-          <Text style={{ color }}>{t("pinSetup")}</Text>
-          <SettingsAction label={t("exportPins")} actionLabel="Copy approval.json"
-            disabled={!values.issuer || !values.clientId || !values.vaultProjectId || !values.vaultIdentityId}
-            onPress={() => void copyPins()} />
-          {copyStatus && <Text style={{ color }} accessibilityLiveRegion="polite">{copyStatus}</Text>}
         </>}
         <SettingsAction label={t("advanced")} actionLabel={advanced ? "−" : "+"} onPress={() => setAdvanced(!advanced)} />
         {advanced && <>
@@ -98,6 +93,11 @@ function Form({ values, saving, error, save, color }: {
         </>}
         <SettingsAction label={t("saveSettings")} actionLabel={t("save")} disabled={saving} onPress={submit}
           error={invalid ? t("invalidSettings") : error || undefined} />
+        <Text style={{ color }}>{t("pinSetup")}</Text>
+        <SettingsAction label={t("exportPins")} actionLabel="Copy approval.json"
+          disabled={!values.vaultUrl || !values.proxyAddress}
+          onPress={() => void copyPins()} />
+        {copyStatus && <Text style={{ color }} accessibilityLiveRegion="polite">{copyStatus}</Text>}
         <SettingsAction label={t("testHint")} actionLabel={testing ? t("testing") : t("test")} disabled={testing || saving}
           onPress={() => {
             setTesting(true);
@@ -107,7 +107,7 @@ function Form({ values, saving, error, save, color }: {
             }).finally(() => setTesting(false));
           }} />
         {checks.map(check => <Text key={check.step} style={{ color }} accessibilityLiveRegion="polite">
-          {check.ok ? "✓ " : "• "}{check.step} · {check.message}
+          {check.checked === false ? "— " : check.ok ? "✓ " : "• "}{check.step} · {check.message}
         </Text>)}
       </SettingsCard>
     </SettingsSection>

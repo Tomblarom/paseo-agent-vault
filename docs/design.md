@@ -23,11 +23,11 @@ See the [feasibility findings](passkey-feasibility.md) and [administrator setup]
   Settings may show these values and report a mismatch. A host-side administrator
   must initialize or replace the pins. Automatically pinning the first settings
   values would let an authenticated daemon client race the initial setup.
-  Require HTTPS, validate discovery's exact issuer and the destinations of every
+  Require HTTPS for the passkey flow outside a loopback fixture. Validate discovery's exact issuer and the destinations of every
   credential-bearing request, and reject redirects on those requests. Keep
   issuer-discovered endpoints on a pinned origin or explicitly pin additional
-  trusted origins during provisioning. Apply the same Vault and proxy pins to
-  the token-paste fallback when passkey approval is configured. This controls
+  trusted origins during provisioning. Require Vault and proxy pins for
+  new pasted sessions even when passkey approval is disabled. This controls
   daemon RPC and settings writes. Processes running as the same OS user can
   change private files or inspect the running plugin.
 - Accept only a bundle from the pinned allowlist and an optional bounded reason
@@ -180,9 +180,8 @@ Host network services, shared files, host-side tool actions, and same-UID operat
 outside a wrapper remain accessible. Keep the plugin optional in Paseo.
 
 
-Later items are project-wide leases, a session-creation UI, generic proxied CLIs and additional MCP
-transports. Broader scope needs an explicit sharing model. A create button would need a trusted
-external human flow. Whole-process proxying and a second launch wrap would change provider or
+Later items are project-wide leases, per-bundle identities, generic proxied CLIs and additional MCP
+transports. Broader scope needs an explicit sharing model. Whole-process proxying and a second launch wrap would change provider or
 workspace behavior. On release, use a root manifest with tested minimum Paseo version, English
 media, `OVERVIEW.md`, and a Git ref. Submit its source and Workspaces category through the
 [registry template](https://github.com/getpaseo/plugins/blob/789c0c45d9ba172bea279fc13380bdf595b6aa75/.github/ISSUE_TEMPLATE/submit-plugin.yml).

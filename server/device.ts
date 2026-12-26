@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, X509Certificate } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { PluginSettingsState } from "@getpaseo/plugin/server";
 import { fetch } from "undici";
@@ -17,15 +17,16 @@ const identityLogin = "/api/v1/auth/oidc-auth/login";
 const createSession = "/api/v1/agent-vault/sessions";
 const revokeIdentity = "/api/v1/auth/token/revoke";
 const pinsSchema = z.strictObject({
-  issuer: z.string().max(512),
-  clientId: z.string().min(1).max(255),
-  vaultProjectId: z.uuid(),
-  vaultIdentityId: z.uuid(),
-  defaultBundle: bundleName,
+  issuer: z.string().max(512).default(""),
+  clientId: z.string().max(255).default(""),
+  vaultProjectId: z.union([z.uuid(), z.literal("")]).default(""),
+  vaultIdentityId: z.union([z.uuid(), z.literal("")]).default(""),
+  defaultBundle: z.union([bundleName, z.literal("")]).default(""),
   allowedBundles: z.array(bundleName).max(40).default([]),
   vaultUrl: z.string().max(512),
   proxyAddress: z.string().max(512),
   caFingerprint: z.string().max(128).default(""),
+  allowPublicPlainHttp: z.boolean().default(false),
   approvalMinutes: z.number().int().min(1).max(52_596_000),
   graceMinutes: z.number().int().min(0).max(52_596_000),
   endpointOrigins: z.array(z.string().max(512)).max(8).default([]),
@@ -56,6 +57,7 @@ function normalized(values: Pick<VaultSettings, keyof Omit<Pins, "endpointOrigin
     vaultUrl: publicOrigin(values.vaultUrl),
     proxyAddress: publicOrigin(values.proxyAddress, true),
     caFingerprint: values.caFingerprint.toLowerCase().replace(/^sha256:/, "").replace(/:/g, "").trim(),
+    allowPublicPlainHttp: values.allowPublicPlainHttp,
     approvalMinutes: values.approvalMinutes,
     graceMinutes: values.graceMinutes,
   };
@@ -66,7 +68,7 @@ function enabled(values: VaultSettings) {
     values.defaultBundle || values.allowedBundles.length);
 }
 
-type Discovery = { device: string; token: string; origins: Set<string> };
+type Discovery = { device: string; token: string; jwks: string; origins: Set<string> };
 const linked = (raw: string, origins: Set<string>) => {
   const url = secureUrl(raw);
   if (!origins.has(url.origin)) throw new VaultError("The provider returned an address outside the trusted origins.");
@@ -116,11 +118,15 @@ async function discovery(pins: Pins, signal?: AbortSignal): Promise<Discovery> {
     issuer: z.string(),
     device_authorization_endpoint: z.string().optional(),
     token_endpoint: z.string(),
+    jwks_uri: z.string(),
   }).safeParse(result.data);
   if (!result.ok || !doc.success) throw new VaultError("The issuer did not return valid OpenID Connect settings.");
   if (doc.data.issuer !== pins.issuer) throw new VaultError("Use the exact issuer shown in the provider's OpenID Connect settings.");
   if (!doc.data.device_authorization_endpoint) throw new VaultError("The provider did not publish a device approval endpoint.");
-  return { origins, device: linked(doc.data.device_authorization_endpoint, origins), token: linked(doc.data.token_endpoint, origins) };
+  return {
+    origins, device: linked(doc.data.device_authorization_endpoint, origins),
+    token: linked(doc.data.token_endpoint, origins), jwks: linked(doc.data.jwks_uri, origins),
+  };
 }
 
 const remoteDevice = z.object({
@@ -186,28 +192,25 @@ export class DeviceApprovals {
     this.config = config;
   }
 
-  private async trusted(values: VaultSettings, requireOAuth: boolean) {
+  private async trusted(values: VaultSettings) {
     const raw = await this.leases.approvalPins().catch(() => {
       throw new VaultError("The daemon's approval.json could not be read. Check its owner and permissions.");
     });
-    if (raw === undefined) {
-      if (!requireOAuth && !enabled(values)) return undefined;
-      throw new VaultError("An administrator must create approval.json on the Paseo host before passkey approval.");
-    }
+    if (raw === undefined) throw new VaultError("Save the connection settings in approval.json on the Paseo host before approving.");
     const parsed = pinsSchema.safeParse(raw);
     if (!parsed.success) throw new VaultError("The daemon's approval.json is invalid. Check the setup example.");
     if (JSON.stringify(normalized(values)) !== JSON.stringify(normalized(parsed.data))) {
       throw new VaultError("Saved settings do not match the host's approval.json. Ask the administrator to check both.");
     }
-    secureUrl(parsed.data.vaultUrl);
+    if (enabled(values)) secureUrl(parsed.data.vaultUrl);
     return parsed.data;
   }
 
-  async pasteSite(): Promise<Endpoints | undefined> {
+  async pasteSite(): Promise<Endpoints> {
     const config = this.config;
-    if (config?.status !== "ready") return undefined;
-    const pins = await this.trusted(config.values, false);
-    return pins ? bindEndpoints({ ...config.values, allowPublicPlainHttp: false }) : undefined;
+    if (config?.status !== "ready") throw new VaultError("Save the Vault and proxy addresses first.");
+    await this.trusted(config.values);
+    return bindEndpoints(config.values);
   }
 
   view(workspaceId: string): DeviceView {
@@ -248,6 +251,7 @@ export class DeviceApprovals {
     const config = this.config;
     if (this.closed || config?.status !== "ready" || !enabled(config.values)) return empty("disabled");
     if (this.requests.has(workspaceId)) return { ...this.view(workspaceId), message: "An approval request is already open for this workspace." };
+    if (this.leases.approvalInProgress(workspaceId)) return empty("blocked", "A session token is already being checked for this workspace.");
     if (this.requests.size >= 100) return empty("blocked", "Too many approval requests are open.");
     const checkedBundle = bundle ?? config.values.defaultBundle;
     if ((!config.values.allowedBundles.includes(checkedBundle) && checkedBundle !== config.values.defaultBundle) ||
@@ -264,7 +268,10 @@ export class DeviceApprovals {
     this.outcomes.delete(workspaceId);
     const signal = controller.signal;
     try {
-      const pins = (await this.trusted(config.values, true))!;
+      const pins = await this.trusted(config.values);
+      if (!pins.issuer || !pins.clientId || !pins.vaultProjectId || !pins.vaultIdentityId || !pins.defaultBundle) {
+        throw new VaultError("Set the issuer, client ID, Vault project and identity IDs, and a default bundle in Passkey settings.");
+      }
       const metadata = await discovery(pins, signal);
       const site = await bindEndpoints({ ...config.values, allowPublicPlainHttp: false });
       const result = await exchange(metadata.device, "Device approval", {
@@ -354,7 +361,7 @@ export class DeviceApprovals {
   async test() {
     const config = this.config;
     if (config?.status !== "ready") return [{ step: "Settings", ok: false, message: "Save the Vault and proxy addresses first." }];
-    const results: { step: string; ok: boolean; message: string }[] = [];
+    const results: { step: string; ok: boolean; message: string; checked?: boolean }[] = [];
     const check = async <T>(step: string, work: () => Promise<T>, success: string) => {
       try {
         const value = await work();
@@ -364,9 +371,17 @@ export class DeviceApprovals {
         results.push({ step, ok: false, message: error instanceof VaultError ? error.message : "The check did not complete." });
       }
     };
-    const pins = await check("Host trust", () => this.trusted(config.values, enabled(config.values)),
-      enabled(config.values) ? "Settings match the daemon's approval file." : "Token paste is available.");
-    if (pins) await check("OpenID provider", () => discovery(pins), "The issuer publishes device approval and token endpoints.");
+    const pins = await check("Host trust", () => this.trusted(config.values), "Settings match the daemon's approval file.");
+    if (!results[0]?.ok) return results;
+    if (pins && enabled(config.values)) {
+      const metadata = await check("OpenID provider", () => discovery(pins), "The issuer publishes device approval and token endpoints.");
+      if (metadata) await check("Provider signing keys", async () => {
+        const reply = await exchange(metadata.jwks, "Provider signing keys");
+        if (!reply.ok || !z.object({ keys: z.array(z.unknown()).min(1) }).safeParse(reply.data).success) {
+          throw new VaultError("The provider has no usable signing keys. Set an asymmetric signing key for the public client.");
+        }
+      }, "The provider publishes signing keys. Vault verifies the ID token during approval.");
+    }
     const origin = await check("Addresses", () => bindEndpoints(config.values), "The Vault and proxy addresses are valid.");
     if (!origin) return results;
     await Promise.all([
@@ -376,12 +391,19 @@ export class DeviceApprovals {
       }, "The Agent Vault session API answered."),
       check("Proxy", async () => {
         const reply = await exchange(origin.proxy + "/_agent-vault/ca", "Vault proxy", { address: origin.proxyAddress });
-        if (!reply.ok || !z.object({ certificate: z.string().min(1) }).safeParse(reply.data).success) {
+        const certificate = z.object({ certificate: z.string().min(1) }).safeParse(reply.data);
+        if (!reply.ok || !certificate.success) {
           throw new VaultError("The proxy did not return a certificate. Check that the Agent Vault proxy is running.");
+        }
+        let fingerprint: string;
+        try { fingerprint = new X509Certificate(certificate.data.certificate).fingerprint256.toLowerCase().replace(/:/g, ""); }
+        catch { throw new VaultError("The proxy certificate is invalid. Check the proxy address."); }
+        if (origin.pin && origin.pin !== fingerprint) {
+          throw new VaultError("The proxy certificate differs from the saved fingerprint. Check the proxy and its fingerprint in Vault.");
         }
       }, "The proxy returned a certificate. It will be verified during approval."),
     ]);
-    if (pins) results.push({ step: "Identity and bundle", ok: true,
+    if (pins && enabled(config.values)) results.push({ step: "Identity and bundle", ok: true, checked: false,
       message: "Approval will verify the identity and bundle after you confirm your passkey." });
     return results;
   }

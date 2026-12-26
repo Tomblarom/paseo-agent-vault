@@ -87,5 +87,5 @@ export const startDevice = defineRpc({ name: "device.start", input: workspace.ex
 export const cancelDevice = defineRpc({ name: "device.cancel", input: workspace, output: deviceView });
 export const testConnection = defineRpc({
   name: "vault.test-connection", input: z.object({}),
-  output: z.array(z.object({ step: z.string(), ok: z.boolean(), message: z.string() })),
+  output: z.array(z.object({ step: z.string(), ok: z.boolean(), message: z.string(), checked: z.boolean().default(true) })),
 });

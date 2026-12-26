@@ -64,6 +64,7 @@ export class Leases {
   }
 
   setConfig(config: Config) { this.config = config; }
+  approvalInProgress(workspaceId: string) { return this.approvals.has(workspaceId); }
   approvalPins() {
     if (!this.journal || this.recoveryFailed || this.closed) throw new VaultError("Approval storage is unavailable.");
     return this.journal.loadApprovalPins();
@@ -180,7 +181,7 @@ export class Leases {
   }
 
   approve(workspaceId: string, revision: string, paste: string, trusted?: {
-    site: Endpoints;
+    site: Endpoints | (() => Promise<Endpoints | undefined>);
     bundle?: string;
     signal?: AbortSignal;
   }): Promise<LeaseResult> {
@@ -201,7 +202,8 @@ export class Leases {
         const workspace = await this.paseo?.workspaces.ref(workspaceId).refresh();
         if (!workspace || workspace.archivingAt) throw new VaultError("This workspace is unavailable.");
         if (!current()) throw new VaultError("Approval was canceled or settings changed.");
-        const site = trusted?.site ?? await this.network.bindEndpoints(config.values);
+        const pinned = typeof trusted?.site === "function" ? await trusted.site() : trusted?.site;
+        const site = pinned ?? await this.network.bindEndpoints(config.values);
         if (!current()) throw new VaultError("Approval was canceled or settings changed.");
         const discovery = await this.network.discover(site, token);
         if (!discovery || discovery.expiresAt <= Date.now()) {

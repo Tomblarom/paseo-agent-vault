@@ -74,9 +74,9 @@ for the publication requirements.
   project, identity, proxy, bundles and durations. RPCs can request and cancel
   an approval and display its verification link and user code. The device
   code, JWT and Infisical identity token stay inside the daemon process.
-  The session token goes to the existing lease journal. Token-only
-  installations use the v0.1.0 settings trust model. Same-user host
-  processes can modify the pins or inspect the running plugin.
+  The session token goes to the existing lease journal. A token-only installation
+  also requires host pins for its addresses and durations before accepting a new
+  token. Same-user host processes can modify the pins or inspect the running plugin.
 - The optional guard compares creation and expiration timestamps and acts
   after issuance. It holds a standing Agent Vault Admin credential, which
   can mint sessions as well as list and revoke them. Run it outside the

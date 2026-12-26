@@ -16,7 +16,11 @@ and agents keep running when access changes.
    Enable Paseo agent tools for the providers that will use Vault.
 3. In the plugin's **Connection** settings, enter your Infisical origin and
    the proxy address. Expand **Advanced settings** to enter the proxy CA
-   fingerprint you copied from Vault. Save, then select **Test connection**.
+   fingerprint you copied from Vault. Save and select **Copy approval.json**.
+   On the machine running the Paseo daemon, save those checked values as
+   `plugin-data/agent-vault/approval.json` under the daemon's Paseo home
+   (usually `~/.paseo`). The file must be readable only by the daemon user
+   (mode 0600 on Unix). Select **Test connection**.
    Infisical Cloud origins are `https://app.infisical.com` (US) and
    `https://eu.infisical.com` (EU). For self-hosted Infisical use your server's
    HTTPS origin. The proxy has its own address. [Infisical API origins](https://infisical.com/docs/api-reference/overview/introduction)
@@ -32,11 +36,15 @@ requested bundle, and select **Approve with a passkey**. Confirm the
 provider's passkey prompt to grant access, or select **Revoke** in the panel
 to end access early.
 
+## Session-token fallback
+
 For token approval, select **Open Vault**, open your project's **Sessions**
 page, and create a finite session for the bundle you want. Choose a lifetime
 no longer than the maximum shown in the panel, then copy and paste the token
 or copied command into the masked field. Use **Paste from clipboard** on
 supported browsers or the normal Paste command in the field.
+
+## Approval duration
 
 The default window is 5 hours, with up to 2 hours of grace for work already
 running. The default maximum for new sessions is 7 hours. The plugin rejects
@@ -59,11 +67,10 @@ monitor and revoke over-long sessions. The optional [session guard](companion/se
 acts after issuance. It holds a standing Agent Vault Admin credential and
 must run on a host separate from the machine where agents run.
 
-Passkey approval uses a host-managed configuration file to pin destinations
-and the allowed bundles. On an installation configured only for token
-paste, an authenticated daemon client can change destinations, so check the
-shown Vault and proxy addresses before pasting. Processes under the
-daemon's OS user can read or change private plugin files. Optional
+New approvals use a host-managed configuration file to pin destinations,
+duration and any passkey settings. Installations upgrading from v0.1.0
+keep their current approvals. Provision the file before approving the next
+session. Processes under the daemon's OS user can read or change private plugin files. Optional
 Bubblewrap masks that directory for new child processes when it can start.
 Tool results can appear in agent history and reach the model provider.
 

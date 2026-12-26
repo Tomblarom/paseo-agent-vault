@@ -184,13 +184,7 @@ export default function activate(server: PluginServerContext) {
     if (["starting", "ready", "checking"].includes(devices.view(workspaceId).status)) {
       return { ok: false as const, message: "Cancel the pending passkey request before using a session token." };
     }
-    try {
-      const site = await devices.pasteSite();
-      return leases.approve(workspaceId, revision, paste, site ? { site } : undefined);
-    } catch (error) {
-      return { ok: false as const, message: error instanceof VaultError
-        ? error.message : "The Vault connection settings could not be checked." };
-    }
+    return leases.approve(workspaceId, revision, paste, { site: () => devices.pasteSite() });
   });
   server.handle(revokeLease, ({ workspaceId }, { paseo }) => {
     leases.setPaseo(paseo);

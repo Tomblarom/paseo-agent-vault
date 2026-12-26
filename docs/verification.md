@@ -138,7 +138,7 @@ verified proxy CA.
 | Guard | A dedicated project Admin identity used public APIs on unlicensed Vault. It revoked unlimited and 9-hour sessions of a watched identity, left its 7-hour session active, and delivered three session notices plus a heartbeat to a local JSON receiver. Restart produced a new heartbeat with no repeated session notices. The standalone container built locally. The Git-tag build example awaits a published tag. |
 | Outputs | Inspected the light, dark and mobile panel captures and the icon. The panel captures show sample bundles and services, with no host or path chrome or hover cards. The mobile image shows a canceled disposable verification code. Scanned the isolated container and daemon logs for JWT shapes, session token shapes, known active session credentials and proxy encodings, the proxy token, and the remaining Authentik device codes. No matches were found. |
 
-TypeScript and 21 plugin tests passed, including upgrade recovery,
+TypeScript and 22 plugin tests passed, including upgrade recovery,
 cancellation, fixed TTL, bundle scope, and denial. All four companion tests
 passed. The isolated daemon had neither a Claude nor a Codex login, so the
 real-provider work, expiry, revoke and re-approval sequence was not repeated
