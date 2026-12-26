@@ -3,20 +3,19 @@
 ## Scope and trust
 
 One human-approved lease per Paseo workspace ID, including its subagents and background agents.
-The operator creates a finite session in Infisical and pastes its token or copied command into the
-workspace's Agent Vault panel. The plugin holds only that session token. Infisical owns the real
-credential, service policy and its audit trail. The plugin needs no user login, machine identity, or
-session-creation credential. Require an authenticated Paseo host and trusted operators. Paseo
+An operator can paste a finite Infisical session token or complete a passkey approval through an
+OpenID provider. Infisical owns the real credential, service policy and its audit trail. Passkey
+approval exchanges a short-lived ID token for a one-use Infisical identity token in memory.
+Require an authenticated Paseo host and trusted operators. Paseo
 0.22.4's plugin RPC context exposes the daemon SDK without an independent human-presence assertion.
 Clients and agents with daemon access can invoke plugin RPCs and edit settings. Approval
 and renewal require a fresh finite Vault token. Authenticated operators control the configured
 destinations and can revoke a workspace via RPC. Verify settings before submitting a token.
 Same-user host processes, trusted plugins, and shared files remain within the host's trust boundary.
 
-## Proposed passkey approval
+## Passkey approval
 
-The passkey flow is gated on the [Phase 1 feasibility findings](passkey-feasibility.md).
-The following describes the proposed behavior.
+See the [feasibility findings](passkey-feasibility.md) and [administrator setup](passkey-setup.md).
 
 - Provision an owner-only configuration on the daemon host before enabling
   OAuth. Pin the exact issuer, client ID, Vault origin, project and identity IDs,
@@ -52,12 +51,13 @@ The following describes the proposed behavior.
 - A passkey authenticates the human to the real provider. A public client ID
   still lets an attacker start a separate device flow and share its valid
   provider link. The user's passkey can then authorize the attacker's pending
-  flow. Open requests through the Agent Vault panel from a trusted notification,
-  show the selected bundle, duration and a large comparison code, and approve
-  only when the provider shows that same code. A pinned provider, recognizable
-  consent text, an approver policy, minimal Vault permissions and short-lived
-  tokens reduce exposure. Code comparison assumes the user trusts the panel
-  showing the code. A passkey alone cannot bind a device request to Paseo.
+  flow. Open requests through the Agent Vault panel from a trusted notification
+  and show the selected bundle, duration and a large comparison code. Compare
+  the code when the provider displays it. Authentik does not show it, so start
+  only from the Agent Vault panel and never use a link from chat. A pinned
+  provider, recognizable application title, approver policy, narrow bundles
+  and short-lived tokens reduce exposure. An approved external device request
+  can use any bundle and lifetime available to the identity.
   [RFC 8628 §5.4](https://www.rfc-editor.org/rfc/rfc8628.html#section-5.4)
 
 An OAuth authorization-code flow with S256 PKCE, a pre-registered exact HTTPS
@@ -76,7 +76,7 @@ requires an additional trust boundary and deployment and is outside this phase.
   check current state for every call. The daemon was tested with `daemon.tools.enabled` on, via the 0.22.4 compatibility setting
   `daemon.mcp.injectIntoAgents: true` in the fixture. Provider-disallowed or unavailable tools are visible in the panel. Tool permissions
   remain governed by Paseo policy, with its normal request prompt in default mode. No tool takes a workspace ID or can approve, renew or revoke.
-  The status/request tool sends a deduplicated native notification and returns immediately. On
+  The status/request tool prepares a device request when configured and sends a deduplicated native notification. On
   refusal, tell the user briefly and continue with available work.
 - For HTTP, resolve a service from Vault discovery, restrict it to a configured HTTPS origin, and
   accept a relative path, method and bounded body. Host patterns and MCP endpoints come from

@@ -1,6 +1,8 @@
-# Independent security review
+# Security review
 
-The review targets Paseo 0.22.4 and the plugin's Git installation. The tested
+## Independent review of v0.1.0
+
+The independent review targets Paseo 0.22.4 and the plugin's Git installation. The tested
 Paseo daemon and Vault instance used disposable state.
 
 | Severity | Finding | Disposition |
@@ -56,3 +58,34 @@ See [verification](verification.md) for what was reproduced and the
 [Paseo publishing guide](https://paseo.sh/docs/plugins/publishing.md) and
 [registry form](https://github.com/getpaseo/plugins/blob/main/.github/ISSUE_TEMPLATE/submit-plugin.yml)
 for the publication requirements.
+
+## v0.2.0 changes for review
+
+- The public device client ID can be reused by anyone. Authentik does not
+  show the comparison code. Approve only what you just opened from the Agent
+  Vault page and never from a link in chat. An authorized person's
+  confirmation of a foreign request can let the initiator obtain any
+  identity-granted bundle with any lifetime Vault accepts. Limit bundle
+  permissions and monitor unexpected sessions. A five-minute JWT can be
+  exchanged again before expiry. The one-use Infisical limit applies to
+  each resulting identity token.
+- The daemon-only approval configuration pins the issuer, client, Vault,
+  project, identity, proxy, bundles and durations. RPCs can request and cancel
+  an approval and display its verification link and user code. The device
+  code, JWT and Infisical identity token stay inside the daemon process.
+  The session token goes to the existing lease journal. Token-only
+  installations use the v0.1.0 settings trust model. Same-user host
+  processes can modify the pins or inspect the running plugin.
+- The optional guard compares creation and expiration timestamps and acts
+  after issuance. It holds a standing Agent Vault Admin credential, which
+  can mint sessions as well as list and revoke them. Run it outside the
+  machine where agents run. Revocation can take effect only after the
+  guard and proxy check in. A webhook can deliver twice after an ambiguous
+  acknowledgment. Use the session ID for receiver deduplication.
+- Pasted sessions are checked against the maximum remaining lifetime reported
+  by Vault. Rejection starts token self-revocation and records it for retry
+  if Vault is unavailable. Upgrade keeps the deadlines of already approved
+  sessions. A mint response lost after Infisical commits can leave a session
+  until its requested expiry or external revocation.
+
+The independent review above did not cover the v0.2.0 changes.

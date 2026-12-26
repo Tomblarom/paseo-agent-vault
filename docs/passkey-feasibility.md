@@ -10,10 +10,14 @@ one bundle grant after the maintainer accepted that permission model.
 
 The disposable end-to-end run succeeded from an Authentik virtual passkey
 through OIDC login and an Infisical-issued session to the HTTPS proxy. The
-tested Authentik flow used explicit consent, which adds an action. Authentik
-did not display the comparison code. The maintainer approved Phase 2 with
-fresh passkey confirmation as approval and no separate consent stage. That
-variant still needs acceptance testing. All services used pinned disposable
+initial Authentik flow used explicit consent, which adds an action. Authentik
+did not display the comparison code. A second disposable run removed the
+Consent stage. Two requests in the same signed-in browser each required a
+fresh virtual passkey assertion. Both returned `authorization_pending`
+before the assertion. Leaving a third request's passkey page canceled its
+browser ceremony and yielded no token. The passkey was the sole provider
+action. The title `Approve %(app)s` showed the application name on the
+passkey page. All services used pinned disposable
 images and loopback listeners. The provider and Vault API used HTTP within
 the fixture. The sample service request used HTTPS with Vault's verified
 proxy CA. A scan of the container logs found no JWT-shaped strings, session

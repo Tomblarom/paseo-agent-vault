@@ -1,58 +1,84 @@
 # Agent Vault for Paseo
 
-Give agents time-limited access to HTTPS APIs and remote MCP tools in one workspace.
-Infisical Agent Vault holds the service credentials. Agents keep running when access changes.
+Give agents time-limited access to protected APIs and MCP tools in one Paseo
+workspace. You approve the access, Infisical keeps the service credentials,
+and agents keep running when access changes.
 
-## Setup
+## First-time setup
 
-1. Add Agent Vault in **Settings → Plugins**, or run the command below on an
-   authenticated Paseo 0.22.4 or newer daemon with agent tools enabled.
-   Git installation requires npm and Node.js 22.19 or newer.
-
-   ```bash
-   clear
-   paseo plugin install github:Tomblarom/paseo-agent-vault
-   ```
-2. In **Settings → Plugins → Agent Vault**, enter the Vault URL and proxy address.
-   Use HTTPS or a trusted private network. If the app blocks the plugin, select
-   **Allow on this device**.
-3. Create a finite session in Vault for the services you want. Open **Agent Vault**
-   in the workspace, check both destinations, then paste the token or copied command
-   and approve it.
+1. Open **Agent Vault** in your Infisical account and create a project. Add a
+   service, put it in an access bundle, and create a proxy with **Service hosts
+   only**. Run the proxy using the command in Vault. Copy its address and its
+   SHA-256 CA fingerprint from **Proxies**. [Infisical quickstart](https://infisical.com/docs/documentation/platform/agent-vault/quickstart)
+2. In Paseo 0.22.4 or newer, open **Settings → Plugins**, install
+   `github:Tomblarom/paseo-agent-vault`, and allow the plugin on your device
+   when prompted. Git installation requires npm and Node.js 22.19 or newer.
+   Enable Paseo agent tools for the providers that will use Vault.
+3. In the plugin's **Connection** settings, enter your Infisical origin and
+   the proxy address. Expand **Advanced settings** to enter the proxy CA
+   fingerprint you copied from Vault. Save, then select **Test connection**.
+   Infisical Cloud origins are `https://app.infisical.com` (US) and
+   `https://eu.infisical.com` (EU). For self-hosted Infisical use your server's
+   HTTPS origin. The proxy has its own address. [Infisical API origins](https://infisical.com/docs/api-reference/overview/introduction)
+4. Use **Use a session token** in your workspace's Agent Vault panel, or
+   follow the [passkey setup](docs/passkey-setup.md) to enable approvals
+   without handling session tokens. The plugin works with either method and
+   runs independently of the optional session guard.
 
 ## Daily use
 
-The default window is 5 hours, with a reminder 15 minutes before it ends. At the end,
-access stays available while Paseo sees work in progress, up to 2 hours of grace or
-the Vault session expiry, whichever comes first.
+Open the Agent Vault approval from the workspace notification, check the
+requested bundle, and select **Approve with a passkey**. Confirm the
+provider's passkey prompt to grant access, or select **Revoke** in the panel
+to end access early.
 
-To renew, approve a fresh Vault session. To end access early, select **Revoke**.
-A failed Vault check pauses access. A successful check can resume the same approval
-before its original hard cutoff.
+For token approval, select **Open Vault**, open your project's **Sessions**
+page, and create a finite session for the bundle you want. Choose a lifetime
+no longer than the maximum shown in the panel, then copy and paste the token
+or copied command into the masked field. Use **Paste from clipboard** on
+supported browsers or the normal Paste command in the field.
 
-## What it does not protect
+The default window is 5 hours, with up to 2 hours of grace for work already
+running. The default maximum for new sessions is 7 hours. The plugin rejects
+and requests revocation of pasted sessions with more time left than the
+limit. Vault's session discovery API reports the expiry, so the paste check
+uses the remaining time. You can renew with another approval.
 
-Approval is a daemon operation. Paseo provides no proof that a human performed it.
-Clients and agents with daemon access can call plugin RPCs and change settings.
-Each new approval needs a fresh Vault token. Existing approvals keep their destinations.
+## Security and deployment limits
 
-Processes running as the same OS user as the daemon can read or change the journal.
-Optional Linux Bubblewrap can hide the journal from new child processes. It can fall
-back to an unwrapped launch and does not protect against host-side operations or shared services.
-Tool results can enter agent history and reach the model provider.
+Authentik does not show the comparison code on its confirmation page.
+Approve only what you just opened from the Agent Vault page. Never use an
+approval link from a chat. If your provider does display the code, compare
+it with the large code next to the button.
 
-## Known issues
+The device client ID is public. Someone who gets an authorized person to
+confirm a separate request can obtain access to any bundle that identity is
+allowed, with any Vault-supported lifetime. Infisical does not enforce a
+maximum session lifetime for this identity. Keep its bundles narrow and
+monitor and revoke over-long sessions. The optional [session guard](companion/session-guard/README.md)
+acts after issuance. It holds a standing Agent Vault Admin credential and
+must run on a host separate from the machine where agents run.
 
-Workspace Sandbox 0.6.0 disables Paseo tools in its generated profiles. Vault-side
-revocation can lag by a proxy poll. A manual revoke or hard cutoff can end a protected
-request in flight. See the [security review](docs/security-review.md) for other limits.
+Passkey approval uses a host-managed configuration file to pin destinations
+and the allowed bundles. On an installation configured only for token
+paste, an authenticated daemon client can change destinations, so check the
+shown Vault and proxy addresses before pasting. Processes under the
+daemon's OS user can read or change private plugin files. Optional
+Bubblewrap masks that directory for new child processes when it can start.
+Tool results can appear in agent history and reach the model provider.
 
-## Planned passkey approval
+Paseo 0.22.4 uses the plugin subprocess's inherited `PASEO_HOME` because
+`server.dataDir` was not yet released. The paste workflow can verify a proxy
+automatically through Infisical's undocumented
+`/api/v1/agent-vault/session/proxy-ca-fingerprints` CLI route, checked on
+v0.167.31. Providing the fingerprint from Vault uses the documented proxy
+certificate and skips that route. **Open Vault** opens the documented
+Infisical origin because the project Sessions web route has no documented
+stable URL. [Interface audit](docs/interface-audit.md)
 
-Passkey approval is still in feasibility testing. With a public device-flow
-client, anyone can start a request and send you a genuine
-provider link. When passkey approval is available, approve only from the
-Agent Vault page and compare its code with the one shown by the provider.
-See the [feasibility report](docs/passkey-feasibility.md).
+Self-hosted Infisical v0.167.31 worked without a license in the disposable
+fixture. Infisical Cloud endpoints are documented. Cloud account, plan,
+and network behavior were not tested. See [Infisical pricing](https://infisical.com/pricing)
+and [verification](docs/verification.md).
 
-[Design](docs/design.md) · [Verification](docs/verification.md) · [Test setup](dev/README.md)
+[Design](docs/design.md) · [Test setup](dev/README.md) · [Security review](docs/security-review.md)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Add workspace approval and renewal through OAuth device authorization with a supported passkey provider.
+- Show the requested access bundle, duration and user code before approval. Keep manual session-token paste as a collapsed option.
+- Reject and revoke newly submitted sessions with more time left than the configured maximum. Preserve existing lease deadlines during upgrades.
+- Add connection checks, English and German approval labels, and an optional standalone Agent Vault session guard.
+
 ## 0.1.0
 
 - Added workspace-scoped manual approvals for Infisical Agent Vault HTTPS APIs and Streamable HTTP MCP tools.

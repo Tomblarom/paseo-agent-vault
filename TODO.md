@@ -5,6 +5,7 @@
 Maintainer request of 2026-12-26: pasting a session token is too cumbersome and unsafe for daily use. Target: tap the notification, approve, confirm the passkey. At most three actions on a phone, no token, no copying, no lifetime choice. Pasting stays as a collapsed fallback. Publishing v0.2.0 and pointing the registry review to it are approved.
 
 The maintainer accepted Agent Vault Member with an explicit bundle grant. See the [feasibility report](docs/passkey-feasibility.md) for the remaining approval requirements.
+The [interface audit](docs/interface-audit.md) includes draft upstream proposals.
 
 - [ ] Prove on disposable instances: OAuth device grant (RFC 8628) at a real OIDC provider, Infisical machine identity with OIDC auth, finite Agent Vault session, all without a license. Report any step that needs one instead of working around it
 - [ ] One approval button, code comparison, one pending request per workspace with short validity and immutable package and duration
@@ -17,6 +18,7 @@ The maintainer accepted Agent Vault Member with an explicit bundle grant. See th
 - [ ] Test a second standards-compatible device-flow provider. Check widely available public providers against their official documentation for a suitable ID token, with untested claims marked as such.
 - [ ] Keep setup usable with only a pasted Vault session token. Add clipboard paste and a documented Vault navigation link where available. Show the maximum accepted lifetime, reject and self-revoke over-long new sessions, and preserve existing lease deadlines during upgrades.
 - [ ] Check for native session lifetime enforcement and monitoring, then maintained external options. If needed, add a portable optional watchdog with an Agent Vault Admin identity, a generic webhook, durable per-session detection, heartbeat, tests, and a Compose example. Keep the plugin usable independently.
+- [ ] Confirm two fresh passkey approvals in the same signed-in browser without separate consent. Check pending and canceled requests, and verify issuance separately for two allowed bundles.
 
 ## Done: first public release
 
@@ -37,3 +39,4 @@ The maintainer accepted Agent Vault Member with an explicit bundle grant. See th
 - Project-wide approval. It needs an explicit sharing model for workspaces, collaborators, and background work.
 - Create session from Paseo. It needs a human authorization flow that keeps session-minting credentials off the daemon.
 - Generic CLI proxying and additional MCP transports. The first release handles HTTPS and Streamable HTTP through Paseo tools, without changing harness networking or requiring a second launch wrap.
+- Optionally give each bundle its own public client and Vault identity, so approving the client for a read bundle cannot mint a manage bundle.
