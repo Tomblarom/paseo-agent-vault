@@ -1,6 +1,7 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { approveLease, extendLease, getLease, revokeLease, settings } from "./shared/contracts";
+import { Isolation } from "./server/isolation";
 import { Leases } from "./server/leases";
 import { httpCall, httpTarget, mcpCall, VaultError } from "./server/network";
 
@@ -14,11 +15,16 @@ const refusal = (text: string) => ({
 });
 
 export default function activate(server: PluginServerContext) {
-  const leases = new Leases(server.notifications);
+  const isolation = new Isolation();
+  const leases = new Leases(server.notifications, () => isolation.state);
   const preference = server.registerSettings(settings);
-  const unwatch = preference.subscribe(state => leases.setConfig(state));
-  void preference.read().then(state => leases.setConfig(state)).catch(() => undefined);
   const home = process.env.PASEO_HOME;
+  const apply = (state: Awaited<ReturnType<typeof preference.read>>) => {
+    leases.setConfig(state);
+    void isolation.configure(state.status === "ready" && state.values.bubblewrap, home);
+  };
+  const unwatch = preference.subscribe(apply);
+  void preference.read().then(apply).catch(() => undefined);
   if (home) leases.start(home);
 
   const status = defineAgentTool({
@@ -103,16 +109,26 @@ export default function activate(server: PluginServerContext) {
 
   server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     leases.setPaseo(paseo);
-    if (!request.workspaceId || request.purpose !== "interactive") return;
+    if (!request.workspaceId) return;
+    const wrap = isolation.forLaunch(request.workspaceId, request.wrap);
+    if (request.purpose !== "interactive") return wrap ? { ...request, wrap } : undefined;
     const tools = request.capabilities.tools
       ? [status, http, mcp].filter(tool => !request.capabilities.disabledTools.includes(tool.name)) : [];
     leases.noteDelivery(request.agentId, request.workspaceId, tools.length === names.length);
-    if (!tools.length) return;
+    if (!tools.length) return wrap ? { ...request, wrap } : undefined;
     return {
-      ...request, tools: [...request.tools, ...tools],
+      ...request, tools: [...request.tools, ...tools], ...(wrap ? { wrap } : {}),
       ...(request.capabilities.appendSystemPrompt
         ? { appendSystemPrompt: [...(request.appendSystemPrompt ?? []), instruction] } : {}),
     };
+  });
+  server.addHook("terminal.create.before", async ({ request }) => {
+    const wrap = isolation.forLaunch(request.workspaceId, request.wrap);
+    return wrap ? { ...request, wrap } : undefined;
+  });
+  server.addHook("command.run.before", async ({ request }) => {
+    const wrap = isolation.forLaunch(request.workspaceId, request.wrap);
+    return wrap ? { ...request, wrap } : undefined;
   });
   server.addHook("agent.close.after", async ({ agent }) => { leases.removeDelivery(agent.id); });
   server.addHook("agent.archive.after", async ({ agent }) => { leases.removeDelivery(agent.id); });

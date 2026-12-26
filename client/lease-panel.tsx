@@ -68,7 +68,7 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
   };
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+    <ScrollView testID="agent-vault-panel" style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
       contentContainerStyle={{ padding: layout.compact ? 12 : 22, gap: 12, width: "100%", maxWidth: 720 }}>
       <Text style={{ color, fontSize: 22, fontWeight: "700" }}>Agent Vault</Text>
       {!state && <Text style={{ color }}>{query.isError ? "Agent Vault is unavailable." : "Reading workspace access…"}</Text>}
@@ -87,6 +87,8 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
           {state.pending > 0 && <Text style={{ color }}>Vault revocation pending · {state.pending}</Text>}
           {(state.toolDelivery === "unavailable" || state.toolDelivery === "mixed") &&
             <Text style={{ color }}>Some agents cannot receive Agent Vault tools. Enable Paseo agent tool injection and check provider support and tool policy.</Text>}
+          {state.isolation === "available" && <Text style={{ color }}>Bubblewrap is enabled for subsequent workspace launches.</Text>}
+          {state.isolation === "unavailable" && <Text style={{ color }}>Bubblewrap could not start. The journal is visible to same-user host processes.</Text>}
           {state.toolDelivery === "unknown" &&
             <Text style={{ color }}>Tool availability is checked when an agent opens.</Text>}
           {state.softAt !== null && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

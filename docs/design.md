@@ -17,8 +17,8 @@ Same-user host processes, trusted plugins, and shared files remain within the ho
 
 - Register stable, capability-gated tools via `agent.open.before` even with no lease. Append short
   instructions where supported. Tools identify the workspace from the native execution context and
-  check current state for every call. The daemon was tested with `daemon.mcp.injectIntoAgents`
-  enabled. Provider-disallowed or unavailable tools are visible in the panel. Tool permissions
+  check current state for every call. The daemon was tested with `daemon.tools.enabled` on, via the 0.22.4 compatibility setting
+  `daemon.mcp.injectIntoAgents: true` in the fixture. Provider-disallowed or unavailable tools are visible in the panel. Tool permissions
   remain governed by Paseo policy, with its normal request prompt in default mode. No tool takes a workspace ID or can approve, extend or revoke.
   The status/request tool sends a deduplicated native notification and returns immediately. On
   refusal, tell the user briefly and continue with available work.
@@ -108,14 +108,19 @@ the pasted shell command or accept an origin from it.
 
 ## Isolation and release boundary
 
-Use the maintained Workspace Sandbox plugin's opt-in Bubblewrap profile where the chosen provider
-exposes native Paseo tools. This plugin leaves the wrap slot free and holds no files the sandbox
-needs to mount. Check shared directories, provider history, collaboration, and opt-in binds for local
-tools such as ADB in Phase 2. Paseo accepts only one distinct launch wrap per operation. Host network
-services, shared files, host-side tool actions, and same-UID operations outside a wrapper are
-outside this isolation. Avoid promising that a host agent cannot use another workspace's exposed
-local interfaces. A failed or unsupported external sandbox is separate from availability of
-Vault tools. Do not mark the vault plugin required.
+Workspace Sandbox 0.6.0 sets `paseoTools.enabled: false` on its generated provider
+profiles. On Paseo 0.22.4 those profiles therefore cannot attach this plugin's agent tools.
+The first release offers a Linux Bubblewrap fallback, off by default, that hides only the Vault
+journal directory and selected local runtime sockets. It keeps the ordinary provider profiles,
+host filesystem views outside those paths, workspace checkout and provider history. The wrapper
+keeps host networking so local tools can use their host services. The daemon checks Bubblewrap
+before using it and reports unavailable if the check fails.
+
+Paseo accepts only one distinct launch wrap per operation. Use this option with no other
+launch wrapper. It applies to subsequent agent, workspace terminal, and setup/teardown
+launches. Host network services, shared files, host-side tool actions, and same-UID operations
+outside a wrapper are outside this isolation. Avoid promising that a host agent cannot use
+another workspace's exposed local interfaces. Do not mark the vault plugin required.
 
 Later items are project-wide leases, a session-creation UI, generic proxied CLIs and additional MCP
 transports. Broader scope needs an explicit sharing model. A create button would need a trusted
@@ -151,7 +156,5 @@ permission request. See [verification](verification.md).
   HTTP 403 and a new tunnel was refused within two seconds in this run. Repeating self-revoke
   returned 200. A one-minute session lost access on both paths within one second of its reported
   expiry in this run. Timing was observed in this fixture with a 10-second poll interval. See [fixture setup](../dev/README.md) and [Infisical revocation](https://infisical.com/docs/documentation/platform/agent-vault/revoke-a-session).
-- Phase 2 needs live Claude and Codex calls, provider-owned background processes, native
-  notification delivery to the paired app, and the external Bubblewrap profile with shared
-  local tools. Bubblewrap namespace launch itself passed on the test host. The comparison
-  plugins were only inspected as source.
+- Phase 2 provider and isolation results are in [verification](verification.md). The Phase 1
+  comparison plugins were only inspected as source.

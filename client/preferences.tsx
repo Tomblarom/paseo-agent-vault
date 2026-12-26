@@ -48,6 +48,13 @@ function Form({ values, saving, error, save }: {
           value={draft.allowPublicPlainHttp} onValueChange={value => setDraft(previous => ({ ...previous, allowPublicPlainHttp: value }))} />
       </SettingsCard>
     </SettingsSection>
+    <SettingsSection title="Isolation">
+      <SettingsCard>
+        <SettingsSwitch label="Hide the journal with Bubblewrap"
+          hint="Linux only. Applies to subsequent agent, workspace terminal and setup launches. Shared services remain reachable."
+          value={draft.bubblewrap} onValueChange={value => setDraft(previous => ({ ...previous, bubblewrap: value }))} />
+      </SettingsCard>
+    </SettingsSection>
     <SettingsSection title="Approval windows">
       <SettingsCard>
         <SettingsInput label="Approval duration in minutes" initialValue={draft.approvalMinutes} onChangeText={updateText("approvalMinutes")} />

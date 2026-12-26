@@ -14,3 +14,37 @@ A server-side flag was changed between the calls. The probe recorded one `create
 and two tool executions per agent, with matching agent IDs. No plugin reload or provider
 reopen occurred between calls. This gate establishes tool delivery independently of
 the real Vault integration.
+
+## Real Vault and isolation
+
+- Both stock providers called the Agent Vault HTTPS tool against the disposable
+  protected API and the Streamable HTTP MCP tool against the protected fixture.
+  The MCP result was `fixture-ok` on both providers. Paseo required ordinary tool
+  permission in default mode.
+- Workspace Sandbox 0.6.0 generated `claude-sandbox` and `codex-sandbox` profiles.
+  The Agent Vault panel reported tool delivery unavailable. The plugin's profile
+  generator sets `paseoTools.enabled: false`; both derived profiles opened with
+  agent tool injection disabled.
+- With this plugin's fallback enabled, both real providers in a second workspace
+  received the native Agent Vault status tool and its unapproved refusal. The
+  journal was readable on the host. A wrapped Claude shell got a zero exit status
+  from an unreadable-journal check followed by a loopback fixture control
+  request. A wrapped Codex shell passed the journal check with its default mode,
+  then its own network policy denied the loopback connection. A second Codex run
+  with native `full-access` mode inside Bubblewrap completed both checks with exit
+  status zero. The test exercised a loopback service as an ADB-style transport.
+  ADB itself was absent on the test host. Relaunching the wrapped agents preserved
+  the earlier turns in their Paseo histories.
+- Bubblewrap leaves networking in the host namespace. The actual provider's
+  shell policy still governs tool access. It masks the journal from direct child
+  filesystem access; host-side daemon actions and shared writable files require trust.
+
+## App and artifacts
+
+The real Paseo web app rendered the workspace panel at 1280 × 920, 412 × 880, and
+1280 × 920 with dark theme. The panel was 960 px on desktop and 412 px on the
+compact viewport. The light and dark screenshots have different background colors
+from the actual app theme. Screenshots were captured directly from the panel using
+sample data, with an empty masked field. The fixture origin and proxy use loopback
+addresses. The browser check rejected account, host and session-token text in the
+panel before taking screenshots.

@@ -33,7 +33,10 @@ export class Leases {
   private cutoff = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
   private recoveryFailed = false;
 
-  constructor(private readonly notifications: PluginServerContext["notifications"]) {}
+  constructor(
+    private readonly notifications: PluginServerContext["notifications"],
+    private readonly isolation: () => LeaseView["isolation"],
+  ) {}
 
   start(home: string) {
     void this.serial(async () => {
@@ -117,7 +120,7 @@ export class Leases {
         ? !this.runtime.has(lease.id) ? "checking" : now >= lease.softAt ? "draining" : "active"
         : pending || lease ? "revoking" : "unapproved";
     return {
-      phase, pending,
+      phase, pending, isolation: this.isolation(),
       revision: this.config?.status === "ready" ? this.config.revision : null,
       vaultOrigin: config ? publicOrigin(config.vaultUrl) : null,
       proxyOrigin: config ? publicOrigin(config.proxyAddress, true) : null,

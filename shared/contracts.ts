@@ -12,6 +12,7 @@ export const settings = defineSettings({
     vaultUrl: z.string().max(512).and(connectionText).default(""),
     proxyAddress: z.string().max(512).and(connectionText).default(""),
     caFingerprint: z.string().max(128).and(connectionText).default(""),
+    bubblewrap: z.boolean().default(false),
     allowPublicPlainHttp: z.boolean().default(false),
     approvalMinutes: z.number().int().min(1).max(52_596_000).default(300),
     graceMinutes: z.number().int().min(0).max(52_596_000).default(120),
@@ -37,6 +38,7 @@ export const view = z.object({
   services: z.array(z.string()),
   toolDelivery: z.enum(["unknown", "available", "unavailable", "mixed"]),
   pending: z.number(),
+  isolation: z.enum(["off", "checking", "available", "unavailable"]),
 });
 export type LeaseView = z.output<typeof view>;
 const result = z.discriminatedUnion("ok", [
