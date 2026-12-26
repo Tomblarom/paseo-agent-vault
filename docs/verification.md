@@ -144,3 +144,11 @@ passed. The isolated daemon had neither a Claude nor a Codex login, so the
 real-provider work, expiry, revoke and re-approval sequence was not repeated
 for v0.2.0. Infisical Cloud and public-provider account tests remain unverified.
 The v0.2.0 independent security review is pending.
+
+A fresh fixture also applied the checked-in Authentik blueprint and served
+OIDC discovery with the device and signing-key endpoints. A token-only
+regression check saved the Vault and proxy addresses and proxy CA through
+the installed settings UI. The daemon refused a five-minute session without
+`approval.json`. With matching owner-only pins and no OIDC fields, the
+same session activated the expected bundle and was then revoked. Neither
+approval RPC result contained the submitted token.
