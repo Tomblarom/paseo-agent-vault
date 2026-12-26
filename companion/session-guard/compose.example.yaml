@@ -1,0 +1,29 @@
+services:
+  session-guard:
+    build:
+      context: https://github.com/Tomblarom/paseo-agent-vault.git#v0.2.0:companion/session-guard
+    environment:
+      VAULT_URL: ${VAULT_URL:?Set your Infisical origin}
+      VAULT_PROJECT_ID: ${VAULT_PROJECT_ID:?Set the Agent Vault project UUID}
+      WATCHED_IDENTITY_ID: ${WATCHED_IDENTITY_ID:?Set the identity UUID to watch}
+      VAULT_CLIENT_ID: ${VAULT_CLIENT_ID:?Set the guard Universal Auth client ID}
+      VAULT_CLIENT_SECRET_FILE: /run/secrets/vault_client_secret
+      WEBHOOK_URL_FILE: /run/secrets/webhook_url
+      WEBHOOK_TOPIC: ${WEBHOOK_TOPIC:-}
+    secrets:
+      - vault_client_secret
+      - webhook_url
+    volumes:
+      - session-guard-state:/state
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    init: true
+    restart: unless-stopped
+secrets:
+  vault_client_secret:
+    file: ${VAULT_CLIENT_SECRET_FILE:?Set the path to the guard client secret file}
+  webhook_url:
+    file: ${WEBHOOK_URL_FILE:?Set the path to the webhook URL file}
+volumes:
+  session-guard-state:
