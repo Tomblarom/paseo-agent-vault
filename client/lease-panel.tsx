@@ -5,7 +5,7 @@ import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { approveLease, getLease, revokeLease, type LeaseResult } from "../shared/contracts";
 
 const labels = {
-  unapproved: "Approval needed", checking: "Checking session", active: "Approved",
+  unapproved: "Approval needed", checking: "Checking session", paused: "Access paused", active: "Approved",
   draining: "Waiting for work to finish", revoking: "Access withdrawn", unavailable: "Vault storage unavailable",
 };
 
@@ -13,8 +13,13 @@ function remaining(deadline: number, now: number): string {
   const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
   if (seconds < 60) return seconds + " sec";
   const minutes = Math.ceil(seconds / 60);
+  return duration(minutes);
+}
+
+function duration(minutes: number): string {
   if (minutes < 60) return minutes + " min";
-  return Math.floor(minutes / 60) + " h " + minutes % 60 + " min";
+  const hours = Math.floor(minutes / 60) + " h";
+  return minutes % 60 === 0 ? hours : hours + " " + minutes % 60 + " min";
 }
 
 export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspacePanelProps) {
@@ -74,6 +79,7 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
       {state && <>
         <View style={card}>
           <Text style={{ color, fontSize: 17, fontWeight: "700" }}>{labels[state.phase]}</Text>
+          {state.phase === "paused" && <Text style={{ color }}>Vault could not verify this approval. Access can resume before the hard cutoff.</Text>}
           {state.softAt !== null && <Text style={{ color }}>Approval window · {remaining(state.softAt, now)} remaining</Text>}
           {state.hardAt !== null && <Text style={{ color }}>Hard cutoff · {remaining(state.hardAt, now)} remaining</Text>}
           {state.expiresAt !== null && <Text style={{ color }}>
@@ -88,8 +94,8 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
             <Text style={{ color }}>Some agents cannot receive Agent Vault tools. Enable Paseo agent tool injection and check provider support and tool policy.</Text>}
           {state.isolation === "available" && <Text style={{ color }}>Bubblewrap is enabled for subsequent workspace launches.</Text>}
           {state.isolation === "unavailable" && <Text style={{ color }}>Bubblewrap could not start. The journal is visible to same-user host processes.</Text>}
-          {state.toolDelivery === "unknown" &&
-            <Text style={{ color }}>Tool availability is checked when an agent opens.</Text>}
+          {state.toolDelivery === "unknown" && state.phase === "active" &&
+            <Text style={{ color }}>Open an agent in this workspace to use the approved services.</Text>}
           {state.softAt !== null && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {confirmRevoke
               ? button("Confirm revoke", () => { setConfirmRevoke(false); void run(() => revoke({ workspaceId })); })
@@ -101,7 +107,7 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
           <Text style={{ color, fontSize: 17, fontWeight: "700" }}>Approve a Vault session</Text>
           <Text style={{ color }}>{state.vaultOrigin ? "Vault · " + state.vaultOrigin : "Set the Vault URL in plugin settings."}</Text>
           <Text style={{ color }}>{state.proxyOrigin ? "Proxy · " + state.proxyOrigin : "Set the proxy address in plugin settings."}</Text>
-          <Text style={{ color }}>Window · {state.approvalMinutes} min · Grace · {state.graceMinutes} min</Text>
+          <Text style={{ color }}>Window · {duration(state.approvalMinutes)} · Grace · {duration(state.graceMinutes)}</Text>
           <Text style={{ color }}>Paste a fresh session token or the command copied from Vault to approve or renew access.</Text>
           <TextInput ref={input} accessibilityLabel="Session token or copied command"
             secureTextEntry autoCorrect={false} autoCapitalize="none" maxLength={8192}

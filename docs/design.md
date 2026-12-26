@@ -63,6 +63,8 @@ records a native notification. Each lease retains its confirmed destinations for
 service traffic and pending revocation regardless of settings changes. A discovery change
 to the service policy withdraws the lease. A shorter Vault expiration can shorten local
 deadlines. Neither revalidation nor restart extends them.
+A failed Vault check pauses the lease and closes its transport. A later successful check
+can resume access before the original hard cutoff.
 
 Use workspace-scoped agent snapshots with internal and background agents included. Paginate
 the results. Missing activity data, incomplete pagination, and failed lookups are unknown.

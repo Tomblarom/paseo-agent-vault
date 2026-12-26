@@ -22,7 +22,7 @@ export const settings = defineSettings({
 export type VaultSettings = z.output<typeof settings.schema>;
 
 const workspace = z.object({ workspaceId: z.string().min(1).max(256) });
-export const phase = z.enum(["unapproved", "checking", "active", "draining", "revoking", "unavailable"]);
+export const phase = z.enum(["unapproved", "checking", "paused", "active", "draining", "revoking", "unavailable"]);
 export const view = z.object({
   phase,
   revision: z.string().nullable(),

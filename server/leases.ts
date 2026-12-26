@@ -140,7 +140,8 @@ export class Leases {
       item.workspaceId === workspaceId && !this.validating.has(item.id)).length;
     const phase = this.closed || this.recoveryFailed || !this.journal ? "unavailable"
       : lease && now < lease.hardAt
-        ? !this.runtime.has(lease.id) ? "checking" : now >= lease.softAt ? "draining" : "active"
+        ? !this.runtime.has(lease.id) ? (this.retry.has(lease.id) ? "paused" : "checking")
+          : now >= lease.softAt ? "draining" : "active"
         : pending || lease ? "revoking" : this.approvals.has(workspaceId) ? "checking" : "unapproved";
     return {
       phase, pending, isolation: this.isolation(),
@@ -284,7 +285,9 @@ export class Leases {
     const lease = this.active(workspaceId);
     if (this.closed || this.recoveryFailed || !lease || Date.now() >= lease.hardAt) throw new VaultError("This workspace needs a current Agent Vault approval.");
     const runtime = this.runtime.get(lease.id);
-    if (!runtime) throw new VaultError("The Vault session is being checked or is temporarily unavailable.");
+    if (!runtime) throw new VaultError(this.retry.has(lease.id)
+      ? "Agent Vault access is paused until Vault can verify the existing approval."
+      : "Agent Vault is checking the session.");
     runtime.inFlight++;
     runtime.dispatches++;
     let finished = false;

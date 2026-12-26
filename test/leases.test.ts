@@ -161,6 +161,21 @@ test("recovery revalidates the original deadlines and closes a session on Vault 
   await second.refresh();
   assert.equal(access.signal.aborted, true);
   assert.throws(() => second.getAccess("workspace"));
+  assert.equal(second.view("workspace").phase, "paused");
+  assert.throws(() => second.getAccess("workspace"), /access is paused/);
+  f.offline(false);
+  t.mock.timers.setTime(Date.now() + 2000);
+  await second.refresh();
+  assert.equal(second.view("workspace").phase, "active");
+  assert.equal(second.view("workspace").hardAt, original.hardAt);
+  f.offline(true);
+  t.mock.timers.setTime(Date.now() + 16_000);
+  await second.refresh();
+  assert.equal(second.view("workspace").phase, "paused");
+  f.offline(false);
+  t.mock.timers.setTime(original.hardAt!);
+  await second.refresh();
+  assert.throws(() => second.getAccess("workspace"), /current Agent Vault approval/);
   assert.ok(!JSON.stringify([original, second.view("workspace"), f.notices]).includes(token));
 });
 

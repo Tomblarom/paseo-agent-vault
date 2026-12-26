@@ -21,6 +21,7 @@ The default approval lasts five hours. A reminder arrives fifteen minutes before
 ends. The two-hour default grace covers running work, up to the Vault session expiration.
 The panel shows approval status, deadlines and pending revocation. Each approval and
 renewal uses a fresh finite Vault session and emits a Paseo notification.
+A failed Vault check pauses access. A successful check can resume it before the original hard cutoff.
 
 The daemon stores session tokens locally to recover deadlines and retry revocations.
 Same-user host processes can read that journal unless filesystem isolation hides it.

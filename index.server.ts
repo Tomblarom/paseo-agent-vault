@@ -36,7 +36,8 @@ export default function activate(server: PluginServerContext) {
       leases.setPaseo(paseo);
       if (!agent.workspaceId) return refusal("This agent has no workspace.");
       const view = leases.view(agent.workspaceId);
-      if (requestApproval && view.phase !== "active" && view.phase !== "draining") {
+      if (view.phase === "paused") return refusal("Agent Vault access is paused until Vault can verify the existing approval.");
+      if (requestApproval && view.phase === "unapproved") {
         leases.request(agent.workspaceId);
         return refusal("Agent Vault approval is needed. A notice was requested.");
       }
@@ -50,8 +51,8 @@ export default function activate(server: PluginServerContext) {
           return { text: "Approved services: " + redact(services, access.lease.token).slice(0, 2048) +
             (services.length > 2048 ? " [response truncated]" : "") };
         } finally { access.finish(); }
-      } catch {
-        return refusal("This workspace needs a current Agent Vault approval.");
+      } catch (error) {
+        return refusal(error instanceof VaultError ? error.message : "Agent Vault access is unavailable.");
       }
     },
   });
