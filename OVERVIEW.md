@@ -10,7 +10,8 @@ revoke access. Model traffic uses the provider's own connection.
 ## Setup
 
 Use Paseo 0.22.4 or newer with an authenticated daemon with agent tools enabled, an Infisical Agent Vault
-instance, and an Agent Vault proxy. Set the Vault URL and proxy address in plugin settings.
+instance, and an Agent Vault proxy. Git installations require npm and Node.js 22.19 or
+newer on the daemon host. Set the Vault URL and proxy address in plugin settings.
 Create a finite session in Vault, then paste its token or copied command into the
 workspace's Agent Vault panel and approve it.
 

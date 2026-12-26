@@ -8,7 +8,8 @@ current approval on every call, so agents can keep working when access changes.
 ## Setup
 
 1. Enable plugins on an authenticated Paseo 0.22.4 or newer daemon, and add Agent Vault
-   from its reviewed listing or Git source. Paseo prepares dependencies for Git installations.
+   from its reviewed listing or Git source. Git installations use npm to prepare locked
+   dependencies and require a daemon running Node.js 22.19 or newer.
    If the app shows the plugin as blocked, use **Allow on this device** for Agent Vault
    in **Settings → Plugins**. Keep **Paseo agent tools** enabled (`daemon.tools.enabled`, on by default). Claude Code
    and Codex can request ordinary tool permission under the configured Paseo policy.

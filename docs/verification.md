@@ -27,6 +27,19 @@ No model-provider credentials were installed or used.
   example endpoints and an empty paste field. App-side trust was granted for this
   plugin only in the isolated browser profile.
 
+## Git installation and listing
+
+A clean local Git clone with no `node_modules` was installed from its pinned revision.
+Paseo's managed build installed the locked runtime dependencies and the plugin reached
+`running`. It reloaded successfully and passed the malformed-input RPC check again.
+The public npm audit reported zero production advisories in the locked tree.
+
+The listing declares the three English panel captures and keeps host SDK packages
+in development dependencies. The overview describes setup, data destinations,
+provider exposure and operational limits. The registry source would be the public Git
+repository at the reviewed revision, with Workspaces as a matching category.
+Repository creation, submission and publication are pending.
+
 ## Coverage limits
 
 The transport and state-machine tests use scripted responses and a controlled clock.
