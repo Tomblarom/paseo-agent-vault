@@ -163,3 +163,20 @@ test("recovery revalidates the original deadlines and closes a session on Vault 
   assert.throws(() => second.getAccess("workspace"));
   assert.ok(!JSON.stringify([original, second.view("workspace"), f.notices]).includes(token));
 });
+
+test("renewal requires a new token and replacement closes the prior generation", async t => {
+  const f = await fixture(t);
+  const leases = await f.start();
+  const firstToken = session();
+  assert.equal((await leases.approve("workspace", "sample", firstToken)).ok, true);
+  const first = leases.view("workspace");
+  t.mock.timers.setTime(Date.now() + minute);
+  assert.equal((await leases.approve("workspace", "sample", firstToken)).ok, false);
+  assert.equal((await leases.approve("other", "sample", firstToken)).ok, false);
+  assert.equal(leases.view("workspace").hardAt, first.hardAt);
+  const access = leases.getAccess("workspace");
+  assert.equal((await leases.approve("workspace", "sample", session())).ok, true);
+  assert.equal(access.signal.aborted, true);
+  assert.equal(leases.view("workspace").softAt! - first.softAt!, minute);
+  access.finish();
+});

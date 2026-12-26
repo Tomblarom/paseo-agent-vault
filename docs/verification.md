@@ -21,7 +21,16 @@ No model-provider credentials were installed or used.
 - A live Paseo SDK check invoked the installed approval RPC with malformed,
   oversized and invalid synthetic input. Responses were fixed errors. The exact
   marker was absent from returned results, plugin logs and the isolated daemon log.
-  Paseo reported the plugin running after install, reload and daemon restart.
+  Paseo reported the plugin running after install, reload and daemon restart. A separate
+  fixture plugin failed during activation and the daemon still opened a workspace terminal.
+- The disposable Vault and proxy passed the fixture smoke check for unauthenticated
+  refusal, finite expiry discovery, CA verification, protected HTTP and MCP calls,
+  and effective self-revocation. The installed plugin independently approved a
+  fresh disposable session by RPC. Its transport functions completed both protected
+  requests. A different workspace remained unapproved. Both plugin reload and daemon
+  restart preserved the deadlines, and plugin revocation reached the disposable Vault.
+  The real session credential and its proxy encoding were absent from the returned
+  results and the reviewed Paseo, Vault, proxy and upstream logs.
 - The bundled Paseo web app rendered the English approval panel in a wide viewport,
   a compact viewport, and dark mode. The captured area is the live panel with
   example endpoints and an empty paste field. App-side trust was granted for this
@@ -32,18 +41,24 @@ No model-provider credentials were installed or used.
 A clean local Git clone with no `node_modules` was installed from its pinned revision.
 Paseo's managed build installed the locked runtime dependencies and the plugin reached
 `running`. It reloaded successfully and passed the malformed-input RPC check again.
-The public npm audit reported zero production advisories in the locked tree.
+The public npm audit reported zero production advisories in the locked tree. The full
+developer tree reported one low and five moderate advisories in the Paseo SDK's
+development dependencies and their transitive packages.
 
 The listing declares the three English panel captures and keeps host SDK packages
 in development dependencies. The overview describes setup, data destinations,
 provider exposure and operational limits. The registry source would be the public Git
 repository at the reviewed revision, with Workspaces as a matching category.
+The publication tree and reachable Git objects were checked for private host
+details, paths and credential material. All dependency tarballs resolve to the
+public npm registry. The replaced screenshot objects are absent from Git storage.
 Repository creation, submission and publication are pending.
 
 ## Coverage limits
 
-The transport and state-machine tests use scripted responses and a controlled clock.
-They do not reproduce the behavior of paid providers or native mobile app builds.
+The automated transport and state-machine tests use scripted responses and a
+controlled clock. The live transport check called the broker's network functions
+directly. Provider delivery and native mobile app builds were outside this run.
 The earlier provider runs are historical reports, not part of this verification.
 The underlying Vault proxy's timing can vary with its poll interval. See
 [design](design.md) and [security review](security-review.md) for trust boundaries.
