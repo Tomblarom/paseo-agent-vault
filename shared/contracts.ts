@@ -1,0 +1,59 @@
+import { defineRpc, defineSettings } from "@getpaseo/plugin";
+import { z } from "zod";
+
+export const minute = 60_000;
+const connectionText = z.string().refine(value => !/agv_/i.test(value));
+
+export const settings = defineSettings({
+  id: "vault",
+  scope: "host",
+  version: 1,
+  schema: z.object({
+    vaultUrl: z.string().max(512).and(connectionText).default(""),
+    proxyAddress: z.string().max(512).and(connectionText).default(""),
+    caFingerprint: z.string().max(128).and(connectionText).default(""),
+    allowPublicPlainHttp: z.boolean().default(false),
+    approvalMinutes: z.number().int().min(1).max(52_596_000).default(300),
+    graceMinutes: z.number().int().min(0).max(52_596_000).default(120),
+    reminderMinutes: z.number().int().min(0).max(52_596_000).default(15),
+  }),
+});
+export type VaultSettings = z.output<typeof settings.schema>;
+
+const workspace = z.object({ workspaceId: z.string().min(1).max(256) });
+export const phase = z.enum(["unapproved", "checking", "active", "draining", "revoking", "unavailable"]);
+export const view = z.object({
+  phase,
+  revision: z.string().nullable(),
+  vaultOrigin: z.string().nullable(),
+  proxyOrigin: z.string().nullable(),
+  leaseOrigin: z.string().nullable(),
+  leaseProxy: z.string().nullable(),
+  approvalMinutes: z.number(),
+  graceMinutes: z.number(),
+  softAt: z.number().nullable(),
+  hardAt: z.number().nullable(),
+  expiresAt: z.number().nullable(),
+  services: z.array(z.string()),
+  toolDelivery: z.enum(["unknown", "available", "unavailable", "mixed"]),
+  pending: z.number(),
+});
+export type LeaseView = z.output<typeof view>;
+const result = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), view }),
+  z.object({ ok: z.literal(false), message: z.string() }),
+]);
+export type LeaseResult = z.output<typeof result>;
+
+export const getLease = defineRpc({ name: "lease.status", input: workspace, output: view });
+export const approveLease = defineRpc({
+  name: "lease.approve",
+  input: workspace.extend({
+    revision: z.string().min(1).max(256),
+    paste: z.string().min(1).max(8192),
+  }),
+  output: result,
+});
+const action = workspace.extend({ revision: z.string().min(1).max(256) });
+export const extendLease = defineRpc({ name: "lease.extend", input: action, output: result });
+export const revokeLease = defineRpc({ name: "lease.revoke", input: workspace, output: result });

@@ -1,0 +1,7 @@
+{
+  "id": "agent-vault",
+  "name": "Agent Vault",
+  "description": "Approve time-limited workspace access to Infisical Agent Vault services.",
+  "requirements": { "paseo": ">=0.22.4" },
+  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]]
+}

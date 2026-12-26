@@ -8,22 +8,28 @@ workspace's Agent Vault panel. The plugin holds only that session token. Infisic
 credential, service policy and its audit trail. The plugin needs no user login, machine identity, or
 session-creation credential. Require an authenticated Paseo host and trusted operators. Paseo
 0.22.4's plugin RPC context exposes the daemon SDK without an independent human-presence assertion.
-The paste and approval happen on a paired client and require the operator to have the Vault token.
+Clients and agents with daemon access can invoke plugin RPCs and edit settings. Approval requires
+a Vault token, and extension of an existing lease is therefore not a separate human-security
+boundary. The action notification makes both events visible to the operator.
 Same-user host processes, trusted plugins, and shared files remain within the host's trust boundary.
 
 ## Data path
 
 - Register stable, capability-gated tools via `agent.open.before` even with no lease. Append short
   instructions where supported. Tools identify the workspace from the native execution context and
-  check current state for every call. No tool takes a workspace ID or can approve, extend or revoke.
+  check current state for every call. The daemon was tested with `daemon.mcp.injectIntoAgents`
+  enabled. Provider-disallowed or unavailable tools are visible in the panel. Tool permissions
+  remain governed by Paseo policy, with its normal request prompt in default mode. No tool takes a workspace ID or can approve, extend or revoke.
   The status/request tool sends a deduplicated native notification and returns immediately. On
   refusal, tell the user briefly and continue with available work.
 - For HTTP, resolve a service from Vault discovery, restrict it to a configured HTTPS origin, and
-  accept a relative path, method and bounded body. Strip authentication and hop-by-hop headers.
+  accept a relative path, method and bounded body. Host patterns and MCP endpoints come from
+  authenticated session discovery. Exact hosts need no per-service setup. Strip authentication and hop-by-hop headers.
   Reject redirects and absolute URLs supplied by the agent. Use a request-local or lease-local
   Undici `ProxyAgent`, proxy Basic auth with username `x-agent-vault`, and the verified Vault
-  CA for the target TLS handshake. Require loopback or a trusted private transport for the
-  HTTP proxy endpoint. HTTP CONNECT proxy auth is visible on that link. Model/provider traffic,
+  CA for the target TLS handshake. HTTPS and private or loopback HTTP work by default. A public
+  HTTP endpoint requires the explicit plain-HTTP opt-in. The UI warns that its connection exposes
+  session credentials to anyone able to observe it. Model/provider traffic,
   terminals and host tools keep their own networking.
 - For MCP, use the official MCP SDK's Streamable HTTP client with the same scoped dispatcher.
   Expose service-scoped list and call tools through Paseo; the harness gets a stable tool surface
@@ -43,14 +49,16 @@ Same-user host processes, trusted plugins, and shared files remain within the ho
 | State | Behavior |
 | --- | --- |
 | Unapproved | Calls return an approval-required result. There is no service traffic. |
-| Active | Session-token discovery validates the submitted token and returns services and `session.expiresAt`. Compare the fetched proxy CA's SHA-256 fingerprint against authenticated Vault data and the configured pin before proxy auth. Reject missing or non-finite expiry. Commit the workspace lease before making it available. |
+| Active | Session-token discovery validates the submitted token and returns services and `session.expiresAt`. Compare the fetched proxy CA's SHA-256 fingerprint against authenticated Vault data and an optional operator pin before proxy auth. Reject missing or non-finite expiry. Commit the workspace lease before making it available. |
 | Expiring | Send a notification before the soft deadline. Its tap opens the relevant workspace panel. |
 | Draining | At the soft deadline, revoke as soon as the workspace has no running/initializing agent, tracked background work, or in-flight protected call. A stale snapshot or unreadable inventory is unknown and waits to the hard deadline. The hard deadline is the earlier of Vault expiry and the soft deadline plus the configured grace period. |
 | Closed locally / revoke pending | Manual revoke, archive, an idle workspace during the grace period, or the hard deadline closes local admission first. Destroy the generation's connections and retry self-revoke with bounded backoff. On success or confirmed Vault expiry/revocation, remove the token. On network failure, retain only the pending-revoke record until the provider deadline. |
 
 Use absolute timestamps, a generation per approved token, a serialized workspace transition and
 a time check on the call path as well as a timer. Extend is an operator action that proposes a new
-soft deadline, recomputes the hard deadline under the same Vault expiry, and updates the reminder.
+soft deadline, recomputes the hard deadline under the same Vault expiry, and updates the reminder. Every approval and extension queues a native notification. Each lease
+retains its confirmed Vault and proxy endpoints for discovery, service traffic, and pending revocation
+regardless of settings changes.
 Reject an extension that would shorten the window or exceed Vault expiry. Report and display any
 shorter grace. Vault session PATCH can change label and metadata; it cannot extend TTL. A replacement
 uses a new token and separately queues the old one for revocation. Reject reuse of an active or
@@ -75,8 +83,9 @@ journal outside the checkout (0700 directory, 0600 files, no symlinks) with the 
 trusted Vault origin, verified service identifiers, and active or revoke-pending token. Use
 `registerSettings` for non-secret host defaults and configuration. Never include pasted strings,
 tokens, raw upstream errors or raw transport headers in RPC responses, settings, notifications
-or logs. Keep the masked input ephemeral and clear it after submission. Limit and sanitize tool
-outputs. Service owners must ensure upstreams do not echo credentials in payloads.
+or logs. Show the configured endpoints next to the masked input and clear the input after
+submission. Tools use bounded request/response sizes, a timeout and an explicit truncation marker.
+On refusal they instruct the agent to report briefly and carry on. Service owners must ensure upstreams do not echo credentials in payloads.
 
 Register quickly, recover state asynchronously and deny only Vault tools until recovery succeeds.
 Keep open hooks synchronous in their work, with no Vault calls or retries, and return the original
@@ -89,8 +98,9 @@ pending, its daemon cannot retry until the plugin returns. Surface pending revoc
 known Vault deadline to the operator. Vault can take one proxy poll interval to recognize remote
 revocation, so locally cancel requests and close pooled connections independently.
 
-Host settings cover the Vault origin, proxy endpoint and CA pin, optional HTTPS service origins,
-5-hour approval default, 30-minute grace and 15-minute reminder. Show workspace status, soft/hard
+Required host settings are the Vault URL and proxy address. Optional settings include a CA
+fingerprint pin, explicit public HTTP opt-in, a 5-hour approval window, a 2-hour grace period and a
+15-minute reminder. Grace can run up to the Vault session expiration. Show workspace status, soft/hard
 cutoffs and Vault expiry, and offer masked Paste, Approve, Extend and Revoke. Display pending
 revocation and degraded state without exposing payloads. Use native components, theme tokens and
 compact single-column layout. Only take token material from documented literal forms, never execute
@@ -114,6 +124,14 @@ workspace behavior. On release, use a root manifest with tested minimum Paseo ve
 media, `OVERVIEW.md`, and a Git ref. Submit its source and Workspaces category through the
 [registry template](https://github.com/getpaseo/plugins/blob/789c0c45d9ba172bea279fc13380bdf595b6aa75/.github/ISSUE_TEMPLATE/submit-plugin.yml).
 See [Paseo publishing](https://paseo.sh/docs/plugins/publishing) and the [comparison](comparison.md).
+
+## Provider compatibility gate
+
+On the isolated stock Paseo 0.22.4 daemon, Claude Haiku 4.5 called the registered MCP tool
+and Codex GPT-5.6 Luna called the registered Paseo tool. Both received the inactive result,
+then called again in the same agent after the operator changed the probe's approval state.
+The hook recorded one interactive open per agent. Both tools used the default mode's normal
+permission request. See [verification](verification.md).
 
 ## Phase 1 verification
 
