@@ -62,3 +62,9 @@ dev/vault/fixture down
 
 These commands stop the fixtures and keep their state and the project-specific database volume
 for another run.
+
+To remove the disposable database volume as well, use `dev/vault/fixture purge` in
+place of `down`. Remove the dedicated fixture directory after both services stop.
+The wrapper's `fixture-node` command can run a local SDK check copied into the Paseo
+fixture directory. It verifies the daemon and passes the verified endpoint to the
+script as `FIXTURE_PASEO_URL` in an isolated environment.

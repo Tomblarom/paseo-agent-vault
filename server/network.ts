@@ -40,8 +40,18 @@ const responseLimit = 524_288;
 const timeoutMs = 12_000;
 const sessionPath = "/api/v1/agent-vault/session";
 
-export function redact(text: string): string {
-  return text.replace(credentialPattern, "[redacted]");
+export function redact(text: string, token?: string): string {
+  let safe = text.replace(credentialPattern, "[redacted]");
+  if (token) {
+    for (const encoded of [Buffer.from(token).toString("base64"), proxyCredential(token)]) {
+      safe = safe.replaceAll(encoded.replace(/=+$/, ""), "[redacted]");
+    }
+  }
+  return safe;
+}
+
+function proxyCredential(token: string): string {
+  return Buffer.from("x-agent-vault:" + token).toString("base64");
 }
 
 export function parsePaste(paste: string): string {
@@ -126,7 +136,7 @@ export async function bindEndpoints(values: VaultSettings): Promise<Endpoints> {
 }
 
 function directAgent(address?: string): Agent {
-  return new Agent({ connect: pinnedConnect(address) });
+  return new Agent({ connect: { ...pinnedConnect(address), rejectUnauthorized: true } });
 }
 
 function pinnedConnect(address?: string): Pick<import("node:net").TcpNetConnectOpts, "lookup"> {
@@ -219,7 +229,7 @@ export async function verifyProxy(site: Endpoints, token: string): Promise<strin
     const actual = fingerprint(new X509Certificate(pem).fingerprint256);
     if (!fingerprints.data.fingerprints.some(expected => fingerprint(expected) === actual) ||
         (site.pin && site.pin !== actual)) throw new VaultError("The proxy CA does not match Vault.");
-    return pem;
+    return new X509Certificate(pem).toString();
   } finally {
     await dispatcher.destroy();
   }
@@ -233,16 +243,24 @@ export async function selfRevoke(site: Endpoints, token: string): Promise<void> 
 export function transport(site: Endpoints, token: string, ca: string): ProxyAgent {
   return new ProxyAgent({
     uri: site.proxy,
-    token: "Basic " + Buffer.from("x-agent-vault:" + token).toString("base64"),
-    requestTls: { ca },
-    proxyTls: pinnedConnect(site.proxyAddress),
+    token: "Basic " + proxyCredential(token),
+    requestTls: { ca, rejectUnauthorized: true },
+    proxyTls: { ...pinnedConnect(site.proxyAddress), rejectUnauthorized: true },
   });
 }
 
-function matchesHost(host: string, pattern: string): boolean {
-  const rule = pattern.toLowerCase();
-  if (rule.startsWith("*.")) return host.endsWith(rule.slice(1)) && host.length > rule.length - 1;
-  return host === rule;
+function matchesHost(target: URL, pattern: string): boolean {
+  const wildcard = pattern.startsWith("*.");
+  const rule = pattern.toLowerCase().replace(/^\*\./, "");
+  if (!rule || /[/@?#\\%\s]/.test(rule)) return false;
+  try {
+    const allowed = new URL("https://" + rule);
+    if (target.port !== allowed.port) return false;
+    return wildcard ? target.hostname.endsWith("." + allowed.hostname)
+      : target.hostname === allowed.hostname;
+  } catch {
+    return false;
+  }
 }
 
 export function httpTarget(service: VaultService, relative: string, host?: string): URL {
@@ -251,37 +269,46 @@ export function httpTarget(service: VaultService, relative: string, host?: strin
   }
   const exact = service.hosts.filter(value => !value.includes("*"));
   const chosen = host || (exact.length === 1 && service.hosts.length === 1 ? exact[0] : "");
-  if (!chosen || /[/@?#\\\s]/.test(chosen)) throw new VaultError("Specify a host listed for this service.");
+  if (!chosen || /[/@?#\\%\s]/.test(chosen)) throw new VaultError("Specify a host listed for this service.");
   let target: URL;
   try {
     target = new URL("https://" + chosen + relative);
   } catch {
     throw new VaultError("Specify a valid service host and relative path.");
   }
-  if (target.hash || !service.hosts.some(pattern =>
-    matchesHost(target.host.toLowerCase(), pattern))) {
+  if (target.hash || !service.hosts.some(pattern => matchesHost(target, pattern))) {
     throw new VaultError("The destination is outside this Vault service.");
+  }
+  if (service.allowedPathPrefixes) {
+    const rawPath = relative.split("?", 1)[0];
+    if (target.pathname !== rawPath || /[%\x7f;]|\/\//.test(rawPath) ||
+        !service.allowedPathPrefixes.some(prefix => {
+          const base = prefix.replace(/\/$/, "");
+          return prefix.startsWith("/") && (rawPath === base || rawPath.startsWith(base + "/"));
+        })) throw new VaultError("The path is outside this Vault service.");
   }
   return target;
 }
 
-function formatOutput(text: string, truncated = false): string {
-  const safe = redact(text);
-  return safe.slice(0, outputLimit) + (truncated || safe.length > outputLimit ? "\n[response truncated]" : "");
+function formatOutput(text: string, token: string): string {
+  const safe = redact(text, token);
+  return safe.slice(0, outputLimit) + (safe.length > outputLimit ? "\n[response truncated]" : "");
 }
 
-export async function httpCall(dispatcher: ProxyAgent, signal: AbortSignal, target: URL, method: string, body?: string) {
+export async function httpCall(dispatcher: ProxyAgent, signal: AbortSignal, target: URL, method: string, body: string | undefined, token: string) {
   const response = await fetch(target, {
     dispatcher, redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
     method, body, headers: body === undefined ? undefined : { "content-type": "application/json" },
   });
-  const result = await readBounded(response, outputLimit);
+  const result = await readBounded(response, responseLimit);
+  signal.throwIfAborted();
   if (!response.ok) return { ok: false, text: "Protected service returned HTTP " + response.status + "." };
-  return { ok: true, text: formatOutput(result.text, result.truncated) };
+  if (result.truncated) return { ok: false, text: "[response truncated] HTTP response exceeded the transport limit." };
+  return { ok: true, text: formatOutput(result.text, token) };
 }
 
 export async function mcpCall(dispatcher: ProxyAgent, leaseSignal: AbortSignal, endpoint: string,
-  call?: { name: string; args: Record<string, unknown> }) {
+  call: { name: string; args: Record<string, unknown> } | undefined, allowedTools: string[] | null, token: string) {
   const target = new URL(endpoint);
   if (target.protocol !== "https:" || target.username || target.password || target.hash) {
     throw new VaultError("This MCP service needs a valid HTTPS endpoint.");
@@ -289,14 +316,14 @@ export async function mcpCall(dispatcher: ProxyAgent, leaseSignal: AbortSignal, 
   const signal = AbortSignal.any([leaseSignal, AbortSignal.timeout(timeoutMs)]);
   const client = new Client({ name: "paseo-agent-vault", version: "0.1.0" });
   let truncated = false;
+  let received = 0;
   const remote = new StreamableHTTPClientTransport(target, {
     fetch: async (input, init) => {
       const outgoing = new URL(String(input));
-      if (outgoing.origin !== target.origin) throw new VaultError("Cross-origin MCP requests are disabled.");
+      if (outgoing.href !== target.href) throw new VaultError("MCP requests must use the approved endpoint.");
       const response = await fetch(outgoing, {
         ...init, dispatcher, redirect: "error", signal: init?.signal ? AbortSignal.any([init.signal as AbortSignal, signal]) : signal,
       } as Parameters<typeof fetch>[1]);
-      let received = 0;
       const bounded = response.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
           received += chunk.length;
@@ -315,12 +342,19 @@ export async function mcpCall(dispatcher: ProxyAgent, leaseSignal: AbortSignal, 
     await client.connect(remote, { signal, timeout: timeoutMs });
     const result = call
       ? await client.callTool({ name: call.name, arguments: call.args }, undefined, { signal, timeout: timeoutMs })
-      : await client.listTools(undefined, { signal, timeout: timeoutMs });
-    return { ok: !("isError" in result && result.isError === true), text: formatOutput(JSON.stringify(result)) };
+      : await client.listTools(undefined, { signal, timeout: timeoutMs }).then(({ tools }) => ({
+          tools: allowedTools ? tools.filter(tool => allowedTools.includes(tool.name)) : tools,
+        }));
+    signal.throwIfAborted();
+    if ("isError" in result && result.isError === true) {
+      return { ok: false, text: "The protected MCP tool returned an error." };
+    }
+    return { ok: true, text: formatOutput(JSON.stringify(result), token) };
   } catch (error) {
     if (truncated) throw new VaultError("[response truncated] MCP response exceeded the transport limit.");
     throw error;
   } finally {
+    if (remote.sessionId && !signal.aborted) await remote.terminateSession().catch(() => undefined);
     await client.close().catch(() => undefined);
   }
 }

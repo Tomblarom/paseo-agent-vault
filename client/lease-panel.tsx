@@ -2,7 +2,7 @@ import { useRpc, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client"
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { approveLease, extendLease, getLease, revokeLease, type LeaseResult } from "../shared/contracts";
+import { approveLease, getLease, revokeLease, type LeaseResult } from "../shared/contracts";
 
 const labels = {
   unapproved: "Approval needed", checking: "Checking session", active: "Approved",
@@ -20,7 +20,6 @@ function remaining(deadline: number, now: number): string {
 export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspacePanelProps) {
   const status = useRpc(getLease);
   const approve = useRpc(approveLease);
-  const extend = useRpc(extendLease);
   const revoke = useRpc(revokeLease);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -92,7 +91,6 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
           {state.toolDelivery === "unknown" &&
             <Text style={{ color }}>Tool availability is checked when an agent opens.</Text>}
           {state.softAt !== null && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {button("Extend approval", () => void run(() => extend({ workspaceId, revision: state.revision! })), !state.revision)}
             {confirmRevoke
               ? button("Confirm revoke", () => { setConfirmRevoke(false); void run(() => revoke({ workspaceId })); })
               : button("Revoke", () => setConfirmRevoke(true))}
@@ -103,7 +101,8 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
           <Text style={{ color, fontSize: 17, fontWeight: "700" }}>Approve a Vault session</Text>
           <Text style={{ color }}>{state.vaultOrigin ? "Vault · " + state.vaultOrigin : "Set the Vault URL in plugin settings."}</Text>
           <Text style={{ color }}>{state.proxyOrigin ? "Proxy · " + state.proxyOrigin : "Set the proxy address in plugin settings."}</Text>
-          <Text style={{ color }}>Paste a session token or the command copied from Vault.</Text>
+          <Text style={{ color }}>Window · {state.approvalMinutes} min · Grace · {state.graceMinutes} min</Text>
+          <Text style={{ color }}>Paste a fresh session token or the command copied from Vault to approve or renew access.</Text>
           <TextInput ref={input} accessibilityLabel="Session token or copied command"
             secureTextEntry autoCorrect={false} autoCapitalize="none" maxLength={8192}
             placeholder="Session token or copied command"

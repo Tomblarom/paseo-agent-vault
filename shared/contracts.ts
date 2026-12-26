@@ -48,14 +48,15 @@ const result = z.discriminatedUnion("ok", [
 export type LeaseResult = z.output<typeof result>;
 
 export const getLease = defineRpc({ name: "lease.status", input: workspace, output: view });
+// Keep secrets out of host-side validation errors. The handler validates this input
+// separately and returns a fixed error for malformed requests.
+export const approvalInput = workspace.extend({
+  revision: z.string().min(1).max(256),
+  paste: z.string().min(1).max(8192),
+});
 export const approveLease = defineRpc({
   name: "lease.approve",
-  input: workspace.extend({
-    revision: z.string().min(1).max(256),
-    paste: z.string().min(1).max(8192),
-  }),
+  input: z.custom<z.input<typeof approvalInput>>(() => true),
   output: result,
 });
-const action = workspace.extend({ revision: z.string().min(1).max(256) });
-export const extendLease = defineRpc({ name: "lease.extend", input: action, output: result });
 export const revokeLease = defineRpc({ name: "lease.revoke", input: workspace, output: result });

@@ -13,5 +13,10 @@
       "--ignore-scripts"
     ]
   ],
-  "icon": "assets/icon.png"
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/panel-desktop.png",
+    "assets/panel-compact.png",
+    "assets/panel-dark.png"
+  ]
 }

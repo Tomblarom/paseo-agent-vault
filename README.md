@@ -9,7 +9,8 @@ current approval on every call, so agents can keep working when access changes.
 
 1. Enable plugins on an authenticated Paseo 0.22.4 or newer daemon, and add Agent Vault
    from its reviewed listing or Git source. Paseo prepares dependencies for Git installations.
-   Keep **Paseo agent tools** enabled (`daemon.tools.enabled`, on by default). Claude Code
+   If the app shows the plugin as blocked, use **Allow on this device** for Agent Vault
+   in **Settings → Plugins**. Keep **Paseo agent tools** enabled (`daemon.tools.enabled`, on by default). Claude Code
    and Codex can request ordinary tool permission under the configured Paseo policy.
 2. In **Settings → Plugins → Agent Vault**, enter the Vault URL and proxy address. Use HTTPS
    or a private connection. The optional SHA-256 pin adds a second check to the authenticated
@@ -22,10 +23,9 @@ current approval on every call, so agents can keep working when access changes.
 
 The default approval window is five hours with a fifteen-minute reminder. After the window
 ends, access is withdrawn when the workspace is idle. The two-hour default grace allows
-tracked work to finish, capped by the Vault expiry shown in the panel. You can extend a
-current approval or revoke it immediately. Each approval and extension emits a Paseo
-notification. Changes to settings apply to new approvals. Existing approvals keep their
-Vault and proxy destinations.
+tracked work to finish, capped by the Vault expiry shown in the panel. Renew or replace access
+with a fresh finite Vault session. Each approval emits a Paseo notification. Settings apply
+to new approvals. Existing approvals keep their Vault and proxy destinations.
 
 Agents can use `agent_vault_status` to see service names or request approval,
 `agent_vault_http` for HTTPS, and `agent_vault_mcp` to list or call remote Streamable
@@ -34,10 +34,12 @@ release. Model credentials and traffic stay with the agent's provider.
 
 ## Trust and access
 
-Use a trusted Paseo daemon and restrict access to it. Agents and clients with daemon access
-can invoke plugin RPCs and write settings. They can extend an existing approval through
-that access. An operator notification records the action. Approval requires a valid Vault
-session token. The plugin never holds session-minting credentials.
+Use an authenticated Paseo daemon and restrict access to it. Paseo 0.22.4 gives
+authenticated clients access to plugin RPCs and host settings. It supplies no human-presence
+assertion to the plugin. Creating a lease or renewing one requires a fresh Vault session token.
+Review the destinations and window in the approval form before pasting. A settings writer can
+change the endpoints and window offered for future approvals. Keep Vault session issuance,
+proxy administration and daemon administration under operator control.
 
 On the daemon, the token journal is stored in a private directory under
 `PASEO_HOME/plugin-data/agent-vault`. Without filesystem isolation, processes running under
@@ -48,7 +50,8 @@ trust boundary.
 
 On Linux, optionally enable **Hide the journal with Bubblewrap**. It masks the journal in
 subsequent workspace launches while preserving host networking and provider history. Existing
-processes keep their launch environment. Use the option with no other launch wrapper.
+processes keep their launch environment. If another wrapper is already selected, Agent Vault
+uses that launch as-is. If Bubblewrap cannot prepare a launch, the command starts without its mask.
 Provider shell policies still govern network access. The Codex local-service test used
 its **Full access** mode within Bubblewrap.
 Workspace Sandbox 0.6.0 disables Paseo tools in its sandbox provider profiles, which prevents
@@ -60,6 +63,9 @@ Manual revoke and hard cutoff stop plugin access immediately. Vault may take one
 poll interval to refuse an existing session. If the Vault API is unreachable, the pending
 revoke retries until Vault confirms it or the session expires. Revocations cannot be retried
 while the plugin is out of service. Data the agent already received is in its history.
-Use Vault service response masking where upstream content can contain sensitive values.
+Use Vault service response masking where upstream content can contain sensitive values. Tool
+results enter the agent conversation and can be sent to its model provider. A Vault-side
+policy edit withdraws local access when the plugin detects it. During a Vault outage, access
+is withdrawn when revalidation fails. Consult the review for remaining trust and timing limits.
 
-[Design](docs/design.md) · [Verification](docs/verification.md) · [Disposable test setup](dev/README.md)
+[Design](docs/design.md) · [Security review](docs/security-review.md) · [Verification](docs/verification.md) · [Disposable test setup](dev/README.md)

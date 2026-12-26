@@ -12,6 +12,7 @@ type Runtime = {
   dispatcher: ProxyAgent;
   stop: AbortController;
   inFlight: number;
+  dispatches: number;
   lastChecked: number;
 };
 type Config = PluginSettingsState<typeof settings.schema>;
@@ -25,6 +26,7 @@ export class Leases {
   private config?: Config;
   private paseo?: PaseoApi;
   private journal?: Journal;
+  private releaseJournal?: () => Promise<void>;
   private tail: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setInterval>;
   private closed = false;
@@ -32,19 +34,31 @@ export class Leases {
   private sending = false;
   private cutoff = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
   private recoveryFailed = false;
+  private approvals = new Map<string, symbol>();
+  private validating = new Set<string>();
+  private revoking = new Map<string, symbol>();
+  private activityRevision = 0;
 
   constructor(
     private readonly notifications: PluginServerContext["notifications"],
     private readonly isolation: () => LeaseView["isolation"],
+    private readonly network = { bindEndpoints, discover, verifyProxy, selfRevoke, transport },
   ) {}
 
   start(home: string) {
-    void this.serial(async () => {
-      this.journal = await Journal.open(home);
-      this.state = await this.journal.load();
+    const ready = this.serial(async () => {
+      const journal = await Journal.open(home);
+      this.releaseJournal = await journal.claim();
+      this.state = await journal.recover();
+      this.journal = journal;
       this.scheduleCutoffs();
-    }).catch(() => { this.recoveryFailed = true; });
-    this.timer = setInterval(() => { void this.tick(); }, 1000);
+    }).catch(async () => {
+      this.recoveryFailed = true;
+      await this.releaseJournal?.();
+      this.releaseJournal = undefined;
+    });
+    this.timer = setInterval(() => { void this.refresh(); }, 1000);
+    return ready;
   }
 
   setConfig(config: Config) { this.config = config; }
@@ -66,7 +80,13 @@ export class Leases {
 
   private async commit(next: JournalState) {
     if (!this.journal || this.recoveryFailed || this.closed) throw new VaultError("Vault storage is unavailable.");
-    await this.journal.save(next);
+    try {
+      await this.journal.save(next);
+    } catch {
+      this.recoveryFailed = true;
+      for (const id of this.runtime.keys()) this.closeRuntime(id);
+      throw new VaultError("Vault storage failed. Local access has been stopped.");
+    }
     this.state = next;
     this.scheduleCutoffs();
   }
@@ -104,6 +124,8 @@ export class Leases {
     });
   }
 
+  noteActivity() { this.activityRevision++; }
+
   request(workspaceId: string) {
     void this.notify(workspaceId, "Agent Vault approval requested",
       "Open Agent Vault in this workspace to review access.", "vault-request-" + workspaceId).catch(() => undefined);
@@ -114,22 +136,23 @@ export class Leases {
     const lease = this.active(workspaceId);
     const config = this.config?.status === "ready" ? this.config.values : undefined;
     const delivery = [...this.delivery.values()].filter(item => item.workspace === workspaceId);
-    const pending = this.state.pending.filter(item => item.workspaceId === workspaceId).length;
-    const phase = this.recoveryFailed || !this.journal ? "unavailable"
+    const pending = this.state.pending.filter(item =>
+      item.workspaceId === workspaceId && !this.validating.has(item.id)).length;
+    const phase = this.closed || this.recoveryFailed || !this.journal ? "unavailable"
       : lease && now < lease.hardAt
         ? !this.runtime.has(lease.id) ? "checking" : now >= lease.softAt ? "draining" : "active"
-        : pending || lease ? "revoking" : "unapproved";
+        : pending || lease ? "revoking" : this.approvals.has(workspaceId) ? "checking" : "unapproved";
     return {
       phase, pending, isolation: this.isolation(),
       revision: this.config?.status === "ready" ? this.config.revision : null,
       vaultOrigin: config ? publicOrigin(config.vaultUrl) : null,
       proxyOrigin: config ? publicOrigin(config.proxyAddress, true) : null,
-      leaseOrigin: lease?.site.vault ?? null,
-      leaseProxy: lease?.site.proxy ?? null,
+      leaseOrigin: lease ? publicOrigin(lease.site.vault) : null,
+      leaseProxy: lease ? publicOrigin(lease.site.proxy) : null,
       approvalMinutes: config?.approvalMinutes ?? 300,
       graceMinutes: config?.graceMinutes ?? 120,
       softAt: lease?.softAt ?? null, hardAt: lease?.hardAt ?? null, expiresAt: lease?.expiresAt ?? null,
-      services: lease?.services.map(service => redact(service.name)) ?? [],
+      services: lease?.services.map(service => redact(service.name, lease.token)) ?? [],
       toolDelivery: !delivery.length ? "unknown" : delivery.every(item => item.delivers) ? "available"
         : delivery.every(item => !item.delivers) ? "unavailable" : "mixed",
     };
@@ -144,91 +167,99 @@ export class Leases {
 
   approve(workspaceId: string, revision: string, paste: string): Promise<LeaseResult> {
     return this.action(workspaceId, async () => {
+      if (this.closed || this.recoveryFailed || !this.journal) throw new VaultError("Vault storage is unavailable.");
+      if (this.approvals.has(workspaceId)) throw new VaultError("An approval is already being checked.");
       const config = this.config;
       if (config?.status !== "ready" || config.revision !== revision) {
         throw new VaultError("Settings changed. Review the Vault and proxy addresses and try again.");
       }
-      const token = parsePaste(paste);
-      const site = await bindEndpoints(config.values);
-      const discovery = await discover(site, token);
-      if (!discovery || discovery.expiresAt <= Date.now()) throw new VaultError("This Vault session is expired, revoked or invalid.");
-      if (!discovery.services.length) throw new VaultError("This Vault session has no supported services ready to use.");
-      const ca = await verifyProxy(site, token);
-      await this.serial(async () => {
-        if (this.config?.status !== "ready" || this.config.revision !== revision) {
-          throw new VaultError("Settings changed. Review the Vault and proxy addresses and try again.");
-        }
-        if ([...this.state.active, ...this.state.pending].some(item => item.token === token)) {
-          throw new VaultError("This session is already recorded. Use Extend or create a fresh session in Vault.");
+      const ticket = Symbol();
+      this.approvals.set(workspaceId, ticket);
+      const current = () => !this.closed && this.approvals.get(workspaceId) === ticket &&
+        this.config?.status === "ready" && this.config.revision === revision;
+      let candidate: Lease | undefined;
+      try {
+        const token = parsePaste(paste);
+        const workspace = await this.paseo?.workspaces.ref(workspaceId).refresh();
+        if (!workspace || workspace.archivingAt) throw new VaultError("This workspace is unavailable.");
+        if (!current()) throw new VaultError("Approval was canceled or settings changed.");
+        const site = await this.network.bindEndpoints(config.values);
+        if (!current()) throw new VaultError("Approval was canceled or settings changed.");
+        const discovery = await this.network.discover(site, token);
+        if (!discovery || discovery.expiresAt <= Date.now()) {
+          throw new VaultError("This Vault session is expired, revoked or invalid.");
         }
         const now = Date.now();
         const softAt = Math.min(now + config.values.approvalMinutes * minute, discovery.expiresAt);
-        if (softAt <= now) throw new VaultError("This Vault session has expired.");
         const hardAt = Math.min(softAt + config.values.graceMinutes * minute, discovery.expiresAt);
-        const reminderAt = config.values.reminderMinutes === 0 ? null
-          : Math.max(now, softAt - config.values.reminderMinutes * minute);
         const lease: Lease = {
           id: randomUUID(), workspaceId, token, site, ...discovery,
-          softAt, hardAt, reminderAt, reminded: false,
-        };
-        const old = this.active(workspaceId);
-        if (old) this.closeRuntime(old.id);
-        await this.commit({
-          ...this.state,
-          notices: [...this.state.notices, { id: randomUUID(), workspaceId, kind: "approved" }],
-          active: [...this.state.active.filter(item => item.workspaceId !== workspaceId), lease],
-          pending: old ? [...this.state.pending, old] : this.state.pending,
-        });
-        this.openRuntime(lease, ca);
-      });
-      void this.sendNotices();
-      void this.tick();
-    });
-  }
-
-  extend(workspaceId: string, revision: string): Promise<LeaseResult> {
-    return this.action(workspaceId, async () => {
-      await this.serial(async () => {
-        const lease = this.active(workspaceId);
-        const config = this.config;
-        if (config?.status !== "ready" || config.revision !== revision) {
-          throw new VaultError("Settings changed. Review the approval window and try again.");
-        }
-        const now = Date.now();
-        if (!lease || now >= lease.hardAt || !this.runtime.has(lease.id)) {
-          throw new VaultError("There is no usable approval to extend. Approve a fresh session.");
-        }
-        const softAt = Math.min(now + config.values.approvalMinutes * minute, lease.expiresAt);
-        if (softAt <= lease.softAt) throw new VaultError("The new window would not extend this approval.");
-        const updated = {
-          ...lease, softAt, hardAt: Math.min(softAt + config.values.graceMinutes * minute, lease.expiresAt),
-          reminded: false, reminderAt: config.values.reminderMinutes === 0 ? null
+          softAt, hardAt, reminded: false,
+          reminderAt: config.values.reminderMinutes === 0 ? null
             : Math.max(now, softAt - config.values.reminderMinutes * minute),
         };
-        await this.commit({
-          ...this.state, active: this.state.active.map(item => item.id === lease.id ? updated : item),
-          notices: [...this.state.notices, { id: randomUUID(), workspaceId, kind: "extended" }],
+        candidate = lease;
+        this.validating.add(lease.id);
+        await this.serial(async () => {
+          if ([...this.state.active, ...this.state.pending].some(item => item.token === token)) {
+            throw new VaultError("This session is already recorded. Create a fresh session in Vault.");
+          }
+          // Until approved, a validated session survives a crash only as a pending revoke.
+          await this.commit({ ...this.state, pending: [...this.state.pending, lease] });
         });
-      });
-      void this.sendNotices();
+        if (!current()) throw new VaultError("Approval was canceled or settings changed.");
+        if (!discovery.services.length) throw new VaultError("This Vault session has no supported services ready to use.");
+        const ca = await this.network.verifyProxy(site, token);
+        await this.serial(async () => {
+          if (!current() || Date.now() >= softAt) throw new VaultError("Approval was canceled, changed or expired.");
+          const old = this.active(workspaceId);
+          if (old) this.closeRuntime(old.id);
+          const pending = this.state.pending.filter(item => item.id !== lease.id);
+          if (old) pending.push(old);
+          await this.commit({
+            ...this.state, pending,
+            notices: [...this.state.notices, { id: randomUUID(), workspaceId, kind: "approved" }],
+            active: [...this.state.active.filter(item => item.workspaceId !== workspaceId), lease],
+          });
+          if (old) this.retry.delete(old.id);
+          if (!current()) {
+            await this.withdraw(lease);
+            throw new VaultError("Approval was canceled or settings changed.");
+          }
+          this.openRuntime(lease, ca);
+        });
+      } finally {
+        if (candidate) this.validating.delete(candidate.id);
+        if (this.approvals.get(workspaceId) === ticket) this.approvals.delete(workspaceId);
+        void this.refresh();
+      }
     });
   }
 
   revoke(workspaceId: string): Promise<LeaseResult> {
+    this.approvals.delete(workspaceId);
+    const ticket = Symbol();
+    this.revoking.set(workspaceId, ticket);
+    const current = this.active(workspaceId);
+    if (current) this.closeRuntime(current.id);
     return this.action(workspaceId, async () => {
-      await this.serial(async () => {
-        const lease = this.active(workspaceId);
-        if (lease) await this.withdraw(lease);
-      });
-      void this.tick();
+      try {
+        await this.serial(async () => {
+          const lease = this.active(workspaceId);
+          if (lease) await this.withdraw(lease);
+        });
+      } finally {
+        if (this.revoking.get(workspaceId) === ticket) this.revoking.delete(workspaceId);
+        void this.refresh();
+      }
     });
   }
 
   private openRuntime(lease: Lease, ca: string) {
     this.closeRuntime(lease.id);
     this.runtime.set(lease.id, {
-      dispatcher: transport(lease.site, lease.token, ca),
-      stop: new AbortController(), inFlight: 0, lastChecked: Date.now(),
+      dispatcher: this.network.transport(lease.site, lease.token, ca),
+      stop: new AbortController(), inFlight: 0, dispatches: 0, lastChecked: Date.now(),
     });
   }
 
@@ -246,17 +277,20 @@ export class Leases {
     await this.commit({
       ...this.state, active: this.state.active.filter(item => item.id !== lease.id), pending,
     });
+    this.retry.delete(lease.id);
   }
 
   getAccess(workspaceId: string) {
     const lease = this.active(workspaceId);
-    if (!lease || Date.now() >= lease.hardAt) throw new VaultError("This workspace needs a current Agent Vault approval.");
+    if (this.closed || this.recoveryFailed || !lease || Date.now() >= lease.hardAt) throw new VaultError("This workspace needs a current Agent Vault approval.");
     const runtime = this.runtime.get(lease.id);
     if (!runtime) throw new VaultError("The Vault session is being checked or is temporarily unavailable.");
     runtime.inFlight++;
+    runtime.dispatches++;
+    let finished = false;
     return {
       lease, dispatcher: runtime.dispatcher, signal: runtime.stop.signal,
-      finish: () => { runtime.inFlight--; },
+      finish: () => { if (!finished) { finished = true; runtime.inFlight--; } },
     };
   }
 
@@ -264,34 +298,47 @@ export class Leases {
     const paseo = this.paseo;
     if (!paseo || this.runtime.get(lease.id)?.inFlight) return false;
     try {
-      const snapshot = await paseo.agents.list({
-        filter: { workspaceId: lease.workspaceId, includeInternal: true, includeBackground: true },
-        page: { limit: 100 },
-      });
-      if (snapshot.pageInfo.hasMore) return false;
-      for (const { agent } of snapshot.entries) {
-        if (agent.status === "running" || agent.status === "initializing") return false;
-        if (agent.status !== "closed" && agent.status !== "error") {
-          const inventory = agent.backgroundWork;
-          if (inventory && (inventory.runningCount ?? inventory.count) > 0) return false;
-          if (!inventory && agent.provider !== "claude" && agent.provider !== "codex") return false;
+      let cursor: string | undefined;
+      const seen = new Set<string>();
+      do {
+        const snapshot = await paseo.agents.list({
+          filter: { workspaceId: lease.workspaceId, includeInternal: true, includeBackground: true },
+          page: { limit: 100, cursor },
+        });
+        for (const { agent } of snapshot.entries) {
+          if (agent.workspaceId !== lease.workspaceId) return false;
+          if (!["idle", "closed", "error"].includes(agent.status)) return false;
+          if (agent.status !== "closed") {
+            const inventory = agent.backgroundWork;
+            if (!inventory || (inventory.runningCount ?? inventory.count) !== 0) return false;
+          }
         }
-      }
-      return !this.runtime.get(lease.id)?.inFlight;
+        if (!snapshot.pageInfo.hasMore) return true;
+        cursor = snapshot.pageInfo.nextCursor ?? undefined;
+        if (!cursor || seen.has(cursor)) return false;
+        seen.add(cursor);
+      } while (seen.size < 100 && Date.now() < lease.hardAt);
+      return false;
     } catch { return false; }
   }
 
   private async check(lease: Lease) {
     const now = Date.now();
+    const runtimeBefore = this.runtime.get(lease.id);
+    const dispatches = runtimeBefore?.dispatches;
+    const activity = this.activityRevision;
     if (now >= lease.hardAt || (now >= lease.softAt && await this.idle(lease))) {
       await this.serial(async () => {
-        if (this.active(lease.workspaceId) === lease) await this.withdraw(lease);
+        if (this.active(lease.workspaceId) !== lease) return;
+        if (Date.now() >= lease.hardAt || (activity === this.activityRevision &&
+            this.runtime.get(lease.id) === runtimeBefore && runtimeBefore?.dispatches === dispatches &&
+            !runtimeBefore?.inFlight)) await this.withdraw(lease);
       });
       return;
     }
     if (!lease.reminded && lease.reminderAt !== null && now >= lease.reminderAt) {
       const notice = await this.notify(lease.workspaceId, "Agent Vault approval ending soon",
-        "Review or extend access in the workspace Agent Vault panel.", "vault-reminder-" + lease.id).catch(() => null);
+        "Review or renew access in the workspace Agent Vault panel.", "vault-reminder-" + lease.id).catch(() => null);
       if (notice?.status === "sent" || notice?.status === "deduplicated") {
         await this.serial(async () => {
           if (this.active(lease.workspaceId) === lease) {
@@ -307,14 +354,17 @@ export class Leases {
     const next = this.retry.get(lease.id);
     if (next && now < next.due) return;
     try {
-      const result = await discover(lease.site, lease.token);
+      const result = await this.network.discover(lease.site, lease.token);
       if (!result || result.expiresAt <= Date.now()) {
         await this.serial(async () => {
           if (this.active(lease.workspaceId)?.id === lease.id) await this.withdraw(lease);
         });
         return;
       }
-      const ca = runtime ? undefined : await verifyProxy(lease.site, lease.token);
+      const policyChanged = JSON.stringify(result.services) !== JSON.stringify(lease.services);
+      if (policyChanged || result.expiresAt < lease.expiresAt) this.closeRuntime(lease.id);
+      const ca = !policyChanged && (!runtime || result.expiresAt < lease.expiresAt)
+        ? await this.network.verifyProxy(lease.site, lease.token) : undefined;
       await this.serial(async () => {
         if (this.active(lease.workspaceId) !== lease || Date.now() >= lease.hardAt || this.closed) return;
         const expiresAt = Math.min(lease.expiresAt, result.expiresAt);
@@ -322,9 +372,16 @@ export class Leases {
           ...lease, services: result.services, expiresAt,
           hardAt: Math.min(lease.hardAt, expiresAt), softAt: Math.min(lease.softAt, expiresAt),
         };
-        await this.commit({ ...this.state,
-          active: this.state.active.map(item => item === lease ? current : item) });
-        if (ca) this.openRuntime(current, ca);
+        if (policyChanged || current.hardAt <= Date.now() || !current.services.length) {
+          await this.withdraw(lease);
+          return;
+        }
+        if (expiresAt !== lease.expiresAt) {
+          await this.commit({ ...this.state,
+            active: this.state.active.map(item => item === lease ? current : item) });
+        }
+        if (ca && !this.closed && Date.now() < current.hardAt &&
+            !this.revoking.has(lease.workspaceId)) this.openRuntime(current, ca);
         if (runtime) runtime.lastChecked = Date.now();
       });
       this.retry.delete(lease.id);
@@ -340,10 +397,11 @@ export class Leases {
   }
 
   private async endPending(lease: Lease) {
+    if (this.validating.has(lease.id)) return;
     const now = Date.now();
     if (now < lease.expiresAt && (this.retry.get(lease.id)?.due ?? 0) > now) return;
     try {
-      if (now < lease.expiresAt) await selfRevoke(lease.site, lease.token);
+      if (now < lease.expiresAt) await this.network.selfRevoke(lease.site, lease.token);
       await this.serial(async () => {
         await this.commit({ ...this.state, pending: this.state.pending.filter(item => item.id !== lease.id) });
       });
@@ -374,7 +432,7 @@ export class Leases {
     } catch { return false; }
   }
 
-  private async tick() {
+  async refresh() {
     if (!this.journal || this.recoveryFailed || this.closed || this.updating) return;
     this.updating = true;
     void this.sendNotices();
@@ -386,11 +444,15 @@ export class Leases {
     } finally { this.updating = false; }
   }
 
-  close() {
+  async close() {
+    if (this.closed) return;
     this.closed = true;
     clearInterval(this.timer);
     for (const { timer } of this.cutoff.values()) clearTimeout(timer);
     this.cutoff.clear();
     for (const id of this.runtime.keys()) this.closeRuntime(id);
+    await this.tail;
+    await this.releaseJournal?.();
+    this.releaseJournal = undefined;
   }
 }

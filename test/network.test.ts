@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bindEndpoints, httpTarget, parsePaste, privateAddress, publicOrigin, redact, type VaultService } from "../server/network";
+import { randomBytes } from "node:crypto";
+import { MockAgent, type ProxyAgent } from "undici";
+import { bindEndpoints, httpCall, httpTarget, mcpCall, parsePaste, privateAddress, publicOrigin, redact, type VaultService } from "../server/network";
 import { settings } from "../shared/contracts";
 
 const synthetic = ["agv", "_", "sample".repeat(5)].join("");
@@ -18,9 +20,9 @@ test("supports a private proxy by default and confirms public plain HTTP opt-in"
   const values = settings.schema.parse({ vaultUrl: "https://vault.example.com", proxyAddress: "127.0.0.1:17323" });
   assert.equal(values.graceMinutes, 120);
   assert.equal((await bindEndpoints(values)).proxyAddress, "127.0.0.1");
-  const openProxy = { ...values, proxyAddress: "93.184.215.14:17323" };
+  const openProxy = { ...values, proxyAddress: "192.0.2.14:17323" };
   await assert.rejects(bindEndpoints(openProxy), /Public plain HTTP is disabled/);
-  assert.equal((await bindEndpoints({ ...openProxy, allowPublicPlainHttp: true })).proxyAddress, "93.184.215.14");
+  assert.equal((await bindEndpoints({ ...openProxy, allowPublicPlainHttp: true })).proxyAddress, "192.0.2.14");
   assert.equal(publicOrigin("https://user:pass@vault.example.com"), null);
   assert.equal(publicOrigin("https://vault.example.com/elsewhere"), null);
   assert.equal(privateAddress("[::1]"), true);
@@ -41,4 +43,50 @@ test("derives the HTTPS origin from the authorized service", () => {
   const wildcard = { ...service, hosts: ["*.example.com"] };
   assert.equal(httpTarget(wildcard, "/data", "one.example.com").hostname, "one.example.com");
   assert.throws(() => httpTarget(wildcard, "/data", "example.com"));
+});
+
+test("HTTP output strips credential forms, drops oversized bodies and rejects redirects", async t => {
+  const mock = new MockAgent();
+  t.after(() => mock.close());
+  mock.disableNetConnect();
+  const upstream = mock.get("https://api.example.com");
+  const marker = ["agv", randomBytes(24).toString("hex")].join("_");
+  const basic = Buffer.from("x-agent-vault:" + marker).toString("base64");
+  upstream.intercept({ path: "/data" }).reply(200, marker + " " + basic);
+  const dispatcher = mock as unknown as ProxyAgent;
+  const call = () => httpCall(dispatcher, new AbortController().signal, httpTarget(service, "/data"), "GET", undefined, marker);
+  assert.equal((await call()).text, "[redacted] [redacted]");
+  upstream.intercept({ path: "/data" }).reply(200, "x".repeat(530_000));
+  assert.deepEqual(await call(), { ok: false, text: "[response truncated] HTTP response exceeded the transport limit." });
+  upstream.intercept({ path: "/data" }).reply(302, "", { headers: { location: "/next" } });
+  await assert.rejects(call, { name: "TypeError" });
+});
+
+test("MCP uses the fixed endpoint, filters discovery, redacts output and terminates the session", async t => {
+  const mock = new MockAgent();
+  t.after(() => mock.close());
+  mock.disableNetConnect();
+  const upstream = mock.get("https://api.example.com");
+  const marker = ["agv", randomBytes(24).toString("hex")].join("_");
+  const dispatcher = mock as unknown as ProxyAgent;
+  const headers = { "content-type": "application/json", "mcp-session-id": "sample-session" };
+  const rpc = (method: string, result: unknown) => upstream.intercept({
+    method: "POST", path: "/mcp", body: value => JSON.parse(String(value)).method === method,
+  }).reply(200, options => ({
+    jsonrpc: "2.0", id: JSON.parse(String(options.body)).id, result,
+  }), { headers });
+  rpc("initialize", { capabilities: { tools: {} }, protocolVersion: "2025-11-25",
+    serverInfo: { name: "sample", version: "1" } });
+  upstream.intercept({ method: "POST", path: "/mcp", body: value =>
+    JSON.parse(String(value)).method === "notifications/initialized",
+  }).reply(202, "");
+  rpc("tools/list", { tools: [
+    { name: "allowed", description: marker, inputSchema: { type: "object" } },
+    { name: "other", inputSchema: { type: "object" } },
+  ] });
+  upstream.intercept({ method: "DELETE", path: "/mcp", headers: { "mcp-session-id": "sample-session" } }).reply(204, "");
+  const output = await mcpCall(dispatcher, new AbortController().signal, "https://api.example.com/mcp", undefined, ["allowed"], marker);
+  assert.ok(output.ok && output.text.includes("[redacted]"));
+  assert.ok(!output.text.includes(marker) && !output.text.includes("other"));
+  mock.assertNoPendingInterceptors();
 });

@@ -1,6 +1,6 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { approveLease, extendLease, getLease, revokeLease, settings } from "./shared/contracts";
+import { approvalInput, approveLease, getLease, revokeLease, settings } from "./shared/contracts";
 import { Isolation } from "./server/isolation";
 import { Leases } from "./server/leases";
 import { httpCall, httpTarget, mcpCall, redact, VaultError } from "./server/network";
@@ -23,9 +23,10 @@ export default function activate(server: PluginServerContext) {
     leases.setConfig(state);
     void isolation.configure(state.status === "ready" && state.values.bubblewrap, home);
   };
-  const unwatch = preference.subscribe(apply);
-  void preference.read().then(apply).catch(() => undefined);
-  if (home) leases.start(home);
+  let observed = false;
+  const unwatch = preference.subscribe(state => { observed = true; apply(state); });
+  void preference.read().then(state => { if (!observed) apply(state); }).catch(() => undefined);
+  if (home) void leases.start(home);
 
   const status = defineAgentTool({
     name: names[0],
@@ -46,7 +47,7 @@ export default function activate(server: PluginServerContext) {
           const services = access.lease.services.map(service => service.type === "http"
             ? service.name + " (HTTP: " + service.hosts.join(", ") + ")"
             : service.name + " (MCP)").join("; ");
-          return { text: "Approved services: " + redact(services.slice(0, 2048)) +
+          return { text: "Approved services: " + redact(services, access.lease.token).slice(0, 2048) +
             (services.length > 2048 ? " [response truncated]" : "") };
         } finally { access.finish(); }
       } catch {
@@ -73,11 +74,14 @@ export default function activate(server: PluginServerContext) {
           if (service.allowedMethods && !service.allowedMethods.includes(input.method)) {
             return refusal("Vault does not allow that HTTP method.");
           }
+          if (input.body !== undefined && Buffer.byteLength(input.body) > 32_768) {
+            return refusal("The HTTP body is too large.");
+          }
           if (input.body !== undefined && ["GET", "HEAD"].includes(input.method)) {
             return refusal("This HTTP method does not accept a request body.");
           }
           const target = httpTarget(service, input.path, input.host);
-          const result = await httpCall(access.dispatcher, AbortSignal.any([signal, access.signal]), target, input.method, input.body);
+          const result = await httpCall(access.dispatcher, AbortSignal.any([signal, access.signal]), target, input.method, input.body, access.lease.token);
           return result.ok ? { text: result.text } : refusal(result.text);
         } finally { access.finish(); }
       } catch (error) {
@@ -96,7 +100,7 @@ export default function activate(server: PluginServerContext) {
     }),
     async execute(input, { agent, signal }) {
       if (!agent.workspaceId) return refusal("This agent has no workspace.");
-      if (JSON.stringify(input.arguments ?? {}).length > 32_768) return refusal("The MCP arguments are too large.");
+      if (Buffer.byteLength(JSON.stringify(input.arguments ?? {})) > 32_768) return refusal("The MCP arguments are too large.");
       try {
         const access = leases.getAccess(agent.workspaceId);
         try {
@@ -105,8 +109,11 @@ export default function activate(server: PluginServerContext) {
           if (input.tool && service.allowedTools && !service.allowedTools.includes(input.tool)) {
             return refusal("Vault does not allow that MCP tool.");
           }
-          const result = await mcpCall(access.dispatcher, AbortSignal.any([signal, access.signal]), service.url,
-            input.tool ? { name: input.tool, args: input.arguments ?? {} } : undefined);
+          const callSignal = AbortSignal.any([signal, access.signal]);
+          const result = await mcpCall(access.dispatcher, callSignal, service.url,
+            input.tool ? { name: input.tool, args: input.arguments ?? {} } : undefined,
+            service.allowedTools, access.lease.token);
+          callSignal.throwIfAborted();
           return result.ok ? { text: result.text } : refusal(result.text);
         } finally { access.finish(); }
       } catch (error) {
@@ -117,9 +124,10 @@ export default function activate(server: PluginServerContext) {
 
   server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     leases.setPaseo(paseo);
+    leases.noteActivity();
     if (!request.workspaceId) return;
     const wrap = isolation.forLaunch(request.workspaceId, request.wrap);
-    if (request.purpose !== "interactive") return wrap ? { ...request, wrap } : undefined;
+    if (request.purpose !== "interactive" && !request.background) return wrap ? { ...request, wrap } : undefined;
     const tools = request.capabilities.tools
       ? [status, http, mcp].filter(tool => !request.capabilities.disabledTools.includes(tool.name)) : [];
     leases.noteDelivery(request.agentId, request.workspaceId, tools.length === names.length);
@@ -138,6 +146,8 @@ export default function activate(server: PluginServerContext) {
     const wrap = isolation.forLaunch(request.workspaceId, request.wrap);
     return wrap ? { ...request, wrap } : undefined;
   });
+  server.addHook("agent.turn.before", async () => { leases.noteActivity(); });
+  server.addHook("agent.turn.after", async () => { leases.noteActivity(); });
   server.addHook("agent.close.after", async ({ agent }) => { leases.removeDelivery(agent.id); });
   server.addHook("agent.archive.after", async ({ agent }) => { leases.removeDelivery(agent.id); });
   server.addHook("workspace.archive.after", async ({ workspace }, { paseo }) => {
@@ -148,17 +158,16 @@ export default function activate(server: PluginServerContext) {
     leases.setPaseo(paseo);
     return leases.view(workspaceId);
   });
-  server.handle(approveLease, ({ workspaceId, revision, paste }, { paseo }) => {
+  server.handle(approveLease, (input, { paseo }) => {
+    const parsed = approvalInput.safeParse(input);
+    if (!parsed.success) return { ok: false as const, message: "Invalid Agent Vault approval request." };
+    const { workspaceId, revision, paste } = parsed.data;
     leases.setPaseo(paseo);
     return leases.approve(workspaceId, revision, paste);
-  });
-  server.handle(extendLease, ({ workspaceId, revision }, { paseo }) => {
-    leases.setPaseo(paseo);
-    return leases.extend(workspaceId, revision);
   });
   server.handle(revokeLease, ({ workspaceId }, { paseo }) => {
     leases.setPaseo(paseo);
     return leases.revoke(workspaceId);
   });
-  return () => { unwatch(); leases.close(); };
+  return () => { unwatch(); return leases.close(); };
 }

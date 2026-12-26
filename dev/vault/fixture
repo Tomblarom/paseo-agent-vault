@@ -42,8 +42,11 @@ case "${1:-}" in
   down)
     "${compose[@]}" --profile proxy down
     ;;
+  purge)
+    "${compose[@]}" --profile proxy down --volumes
+    ;;
   *)
-    printf 'Usage: %s up|proxy|down\n' "$0" >&2
+    printf 'Usage: %s up|proxy|down|purge\n' "$0" >&2
     exit 2
     ;;
 esac

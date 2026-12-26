@@ -47,5 +47,13 @@ if [[ "${1:-}" == daemon && "${2:-}" =~ ^(start|run)$ && ! -f "$home/paseo.pid" 
   [[ -z "$(ss -ltnH 'sport = :46729')" ]]
 fi
 
+if [[ "${1:-}" == fixture-node && $# == 2 ]]; then
+  script=$(realpath -- "$2")
+  [[ "$script" == "$state/"* && -f "$script" ]]
+  "$here/paseo" daemon status --json | jq -e --arg home "$home" --arg listen "$listen" \
+    '.home == $home and .listen == $listen and .connectedDaemon == "reachable"' >/dev/null
+  exec env -i HOME="$user_home" USER="$(id -un)" PATH="$PATH" FIXTURE_PASEO_URL="ws://$listen/ws" node "$script"
+fi
+
 cli=$(command -v paseo)
 exec env -i HOME="$user_home" USER="$(id -un)" PATH="$PATH" "$cli" --home "$home" "$@"

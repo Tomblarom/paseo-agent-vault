@@ -1,5 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, lstat, open, realpath, rename, unlink } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { mkdir, lstat, open, readdir, realpath, rename, unlink } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -16,7 +18,7 @@ const leaseSchema = z.object({
   expiresAt: z.number(),
   reminderAt: z.number().nullable(),
   reminded: z.boolean(),
-});
+}).refine(lease => lease.softAt <= lease.hardAt && lease.hardAt <= lease.expiresAt);
 export type Lease = z.output<typeof leaseSchema>;
 const noticeSchema = z.object({
   id: z.string().uuid(),
@@ -25,11 +27,12 @@ const noticeSchema = z.object({
 });
 export type Notice = z.output<typeof noticeSchema>;
 
-function ownerOnly(stat: { uid: number; mode: number }, checkMode: boolean) {
+function ownerOnly(stat: { uid: number; mode: number }, forbidden: number) {
   const uid = process.getuid?.();
-  return uid === undefined || (stat.uid === uid && (!checkMode || (stat.mode & 0o077) === 0));
+  return uid === undefined || (stat.uid === uid && (stat.mode & forbidden) === 0);
 }
 
+const sizeLimit = 4_194_304;
 const journalSchema = z.object({
   version: z.literal(1),
   active: z.array(leaseSchema),
@@ -39,7 +42,15 @@ const journalSchema = z.object({
 export type JournalState = z.output<typeof journalSchema>;
 
 export class Journal {
-  private constructor(readonly directory: string) {}
+  private constructor(readonly directory: string, private readonly device: number, private readonly inode: number) {}
+
+  private async checkDirectory() {
+    const stat = await lstat(this.directory);
+    if (!stat.isDirectory() || !ownerOnly(stat, 0o077) || stat.dev !== this.device ||
+        stat.ino !== this.inode || await realpath(this.directory) !== this.directory) {
+      throw new Error("Unsafe journal directory");
+    }
+  }
 
   static async open(home: string): Promise<Journal> {
     const parent = path.join(await realpath(home), "plugin-data");
@@ -49,13 +60,68 @@ export class Journal {
         if (error.code !== "EEXIST") throw error;
       });
       const stat = await lstat(target);
-      if (!stat.isDirectory() || !ownerOnly(stat, target === directory)) throw new Error("Unsafe journal directory");
+      if (!stat.isDirectory() || !ownerOnly(stat, target === directory ? 0o077 : 0o022)) throw new Error("Unsafe journal directory");
     }
-    return new Journal(directory);
+    const stat = await lstat(directory);
+    return new Journal(directory, stat.dev, stat.ino);
+  }
+
+  async claim(): Promise<() => Promise<void>> {
+    await this.checkDirectory();
+    // Two runtime IDs in the same daemon home must not open independent brokers
+    // over the same journal. The OS arbitrates ownership on bind.
+    const key = createHash("sha256").update(this.directory).digest("hex").slice(0, 32);
+    const name = "paseo-vault-" + key;
+    const endpoint = process.platform === "linux" ? "\0" + name
+      : process.platform === "win32" ? "\\\\.\\pipe\\" + name : path.join(tmpdir(), name);
+    const server = createServer(socket => { socket.destroy(); });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(endpoint, () => {
+        server.removeListener("error", reject);
+        resolve();
+      });
+    });
+    server.unref();
+    return () => new Promise(resolve => { server.close(() => resolve()); });
   }
 
   async load(): Promise<JournalState> {
-    const name = path.join(this.directory, "leases.json");
+    await this.checkDirectory();
+    return await this.read("leases.json") ?? { version: 1, active: [], pending: [], notices: [] };
+  }
+
+  async recover(): Promise<JournalState> {
+    const state = await this.load();
+    const pending = new Map(state.pending.map(lease => [lease.token, lease]));
+    const active = new Map(state.active.map(lease => [lease.token, lease]));
+    const stages = (await readdir(this.directory)).filter(name => /^\.leases-[a-f0-9-]{36}$/.test(name));
+    for (const stage of stages) {
+      const staged = await this.read(stage).catch(error => {
+        if (error instanceof SyntaxError) return null; // Interrupted before a complete write.
+        throw error;
+      });
+      // A prepared revoke takes precedence over an older active record. A prepared
+      // approval alone can never enable a new lease.
+      for (const lease of staged?.pending ?? []) {
+        active.delete(lease.token);
+        if (!pending.has(lease.token)) pending.set(lease.token, lease);
+      }
+      for (const lease of staged?.active ?? []) {
+        if (!active.has(lease.token) && !pending.has(lease.token)) pending.set(lease.token, lease);
+      }
+    }
+    state.active = [...active.values()];
+    state.pending = [...pending.values()];
+    if (stages.length) {
+      await this.save(state);
+      for (const stage of stages) await unlink(path.join(this.directory, stage));
+    }
+    return state;
+  }
+
+  private async read(filename: string): Promise<JournalState | null> {
+    const name = path.join(this.directory, filename);
     const file = await (async () => {
       const entry = await lstat(name);
       if (!entry.isFile()) throw new Error("Unsafe journal file");
@@ -64,27 +130,37 @@ export class Journal {
       if (error.code !== "ENOENT") throw error;
       return null;
     });
-    if (!file) return { version: 1, active: [], pending: [], notices: [] };
+    if (!file) return null;
     try {
       const stat = await file.stat();
-      if (!stat.isFile() || !ownerOnly(stat, true) || stat.nlink !== 1 ||
-          stat.size > 4_194_304) throw new Error("Unsafe journal file");
-      return journalSchema.parse(JSON.parse(await file.readFile("utf8")));
+      if (!stat.isFile() || !ownerOnly(stat, 0o077) || stat.nlink !== 1 ||
+          stat.size > sizeLimit) throw new Error("Unsafe journal file");
+      const contents = await file.readFile("utf8");
+      let value: unknown;
+      try { value = JSON.parse(contents); } catch { throw new SyntaxError("Incomplete journal data"); }
+      const parsed = journalSchema.safeParse(value);
+      if (!parsed.success) throw new Error("Invalid journal format");
+      return parsed.data;
     } finally {
       await file.close();
     }
   }
 
   async save(state: JournalState): Promise<void> {
+    await this.checkDirectory();
+    const data = JSON.stringify(state) + "\n";
+    if (Buffer.byteLength(data) > sizeLimit) throw new Error("Journal size limit exceeded");
     const staged = path.join(this.directory, ".leases-" + randomUUID());
     const file = await open(staged, "wx", 0o600);
+    let prepared = false;
     try {
-      await file.writeFile(JSON.stringify(state) + "\n");
+      await file.writeFile(data);
       await file.sync();
+      prepared = true;
       await file.close();
       await rename(staged, path.join(this.directory, "leases.json"));
       if (process.platform !== "win32") {
-        const parent = await open(this.directory, constants.O_RDONLY | constants.O_DIRECTORY);
+        const parent = await open(this.directory, constants.O_RDONLY | constants.O_DIRECTORY | (constants.O_NOFOLLOW ?? 0));
         try {
           await parent.sync();
         } finally {
@@ -93,7 +169,7 @@ export class Journal {
       }
     } finally {
       await file.close().catch(() => undefined);
-      await unlink(staged).catch(() => undefined);
+      if (!prepared) await unlink(staged).catch(() => undefined);
     }
   }
 }
