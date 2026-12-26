@@ -7,18 +7,18 @@ Maintainer request of 2026-12-26: pasting a session token is too cumbersome and 
 The maintainer accepted Agent Vault Member with an explicit bundle grant. See the [feasibility report](docs/passkey-feasibility.md) for the remaining approval requirements.
 The [interface audit](docs/interface-audit.md) includes draft upstream proposals.
 
-- [ ] Prove on disposable instances: OAuth device grant (RFC 8628) at a real OIDC provider, Infisical machine identity with OIDC auth, finite Agent Vault session, all without a license. Report any step that needs one instead of working around it
-- [ ] One approval button, code comparison, one pending request per workspace with short validity and immutable package and duration
-- [ ] Agents request a package with a short reason through `agent_vault_status`
-- [ ] Settings for issuer, client ID, Vault project, identity and default package, with a connection test
-- [ ] German and English interface where Paseo supports it
+- [x] Prove OAuth device grant, Infisical OIDC Auth, a finite Agent Vault session and a proxy call on unlicensed disposable instances.
+- [x] Show one approval button with the user code, with short, immutable workspace requests.
+- [x] Accept a package and a short reason through `agent_vault_status`.
+- [x] Add issuer, client ID, Vault project, identity and bundle settings with a connection test.
+- [x] Localize panel and settings labels in German and English.
 - [ ] Failure tests (wrong user, denied, expired, started twice, restart mid-flow), real Claude and Codex agents, independent security review, release
-- [ ] Audit the plugin's Paseo and Infisical interfaces against public documentation. Document and version-check any unavoidable undocumented behavior. Draft upstream proposals without submitting them.
+- [x] Audit the plugin's Paseo and Infisical interfaces against public documentation. Record the compatibility baseline and draft upstream proposals.
 - [ ] Guide a first-time operator through an empty Paseo daemon and Vault using only the README and UI. Cover self-hosted and Cloud setup, and label untested plan or deployment behavior.
-- [ ] Test a second standards-compatible device-flow provider. Check widely available public providers against their official documentation for a suitable ID token, with untested claims marked as such.
-- [ ] Keep setup usable with only a pasted Vault session token. Add clipboard paste and a documented Vault navigation link where available. Show the maximum accepted lifetime, reject and self-revoke over-long new sessions, and preserve existing lease deadlines during upgrades.
-- [ ] Check for native session lifetime enforcement and monitoring, then maintained external options. If needed, add a portable optional watchdog with an Agent Vault Admin identity, a generic webhook, durable per-session detection, heartbeat, tests, and a Compose example. Keep the plugin usable independently.
-- [ ] Confirm two fresh passkey approvals in the same signed-in browser without separate consent. Check pending and canceled requests, and verify issuance separately for two allowed bundles.
+- [x] Verify Keycloak as a second device-flow provider and document the public Microsoft Entra option and its untested limits.
+- [x] Support Vault navigation, browser clipboard paste and native OS Paste. Reject and self-revoke over-long new sessions, and preserve existing lease deadlines during upgrades.
+- [x] Add and verify an independent optional watchdog with an Agent Vault Admin identity, a generic webhook, durable session receipts, and a heartbeat.
+- [x] Confirm two fresh passkey approvals in one signed-in browser without separate consent. Test pending and canceled requests and confirm issuance for two allowed bundles.
 
 ## Done: first public release
 

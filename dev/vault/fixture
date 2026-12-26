@@ -12,6 +12,25 @@ mkdir -p -- "$VAULT_FIXTURE_STATE"
 [[ -O "$VAULT_FIXTURE_STATE" && $(stat -c '%a' "$VAULT_FIXTURE_STATE") == 700 ]]
 project="paseo-vault-fixture-$(printf '%s' "$VAULT_FIXTURE_STATE" | sha256sum | cut -c1-12)"
 compose=(docker --host unix:///var/run/docker.sock compose --env-file /dev/null --project-name "$project" --file "$here/compose.yaml")
+if [[ ${VAULT_FIXTURE_OIDC:-} == 1 ]]; then
+  compose+=(--file "$here/oidc.compose.yaml" --profile oidc)
+  if [[ ! -f "$VAULT_FIXTURE_STATE/authentik.env" ]]; then
+    {
+      printf 'AUTHENTIK_SECRET_KEY=%s\n' "$(openssl rand -hex 48)"
+      cat <<'ENV'
+AUTHENTIK_POSTGRESQL__HOST=127.0.0.1
+AUTHENTIK_POSTGRESQL__USER=fixture
+AUTHENTIK_POSTGRESQL__PASSWORD=fixture
+AUTHENTIK_POSTGRESQL__NAME=authentik
+AUTHENTIK_LISTEN__HTTP=0.0.0.0:49081
+AUTHENTIK_WEB__BASE_URL=http://localhost:49081
+AUTHENTIK_ERROR_REPORTING__ENABLED=false
+AUTHENTIK_DISABLE_UPDATE_CHECK=true
+AUTHENTIK_LOG_LEVEL=warning
+ENV
+    } > "$VAULT_FIXTURE_STATE/authentik.env"
+  fi
+fi
 
 case "${1:-}" in
   up)
@@ -39,6 +58,23 @@ case "${1:-}" in
       --retry-all-errors --max-time 5 -fsS http://127.0.0.1:47323/_agent-vault/ca -o /dev/null 2>/dev/null ||
       { printf 'The disposable Vault proxy did not become ready.\n' >&2; exit 1; }
     ;;
+  oidc)
+    [[ ${VAULT_FIXTURE_OIDC:-} == 1 ]] || { printf 'Set VAULT_FIXTURE_OIDC=1 before starting the fixture.\n' >&2; exit 2; }
+    if [[ $("${compose[@]}" exec -T db psql -U fixture -d fixture -tAc "SELECT 1 FROM pg_database WHERE datname = 'authentik'") != 1 ]]; then
+      "${compose[@]}" exec -T db createdb -U fixture authentik
+    fi
+    "${compose[@]}" up -d --no-deps authentik authentik-worker
+    for ((attempt=0; attempt<12; attempt++)); do
+      if "${compose[@]}" exec -T authentik-worker ak apply_blueprint fixture-vault.yaml >/dev/null 2>&1 &&
+        curl -q --noproxy '*' --max-time 5 -fsS http://localhost:49081/application/o/fixture-oidc/.well-known/openid-configuration -o /dev/null 2>/dev/null; then
+        printf 'The disposable Authentik provider is ready.\n'
+        exit 0
+      fi
+      sleep 5
+    done
+    printf 'The Authentik blueprint did not become ready. Retry oidc after migrations finish.\n' >&2
+    exit 1
+    ;;
   down)
     "${compose[@]}" --profile proxy down
     ;;
@@ -46,7 +82,7 @@ case "${1:-}" in
     "${compose[@]}" --profile proxy down --volumes
     ;;
   *)
-    printf 'Usage: %s up|proxy|down|purge\n' "$0" >&2
+    printf 'Usage: %s up|proxy|oidc|down|purge\n' "$0" >&2
     exit 2
     ;;
 esac

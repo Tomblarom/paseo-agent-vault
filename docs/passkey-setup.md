@@ -32,13 +32,18 @@ Providers that only supply `verification_uri` require code entry.
    and **Access token validity** to `minutes=5`. Bind an application access
    policy to the people who may approve.
 4. Save the exact issuer from the provider's discovery document and its
-   public client ID. Use the stable subject of the approver as the bound
-   subject in Infisical. Authentik does not display the verification code
+   public client ID. With Authentik's default **Based on the Hashed User ID**
+   subject mode, the bound subject is the approver's `uid` in Authentik's
+   documented Users API. Open the Users endpoint as an Authentik administrator
+   and copy the `uid` for the exact account. For **Based on user UUID**, use
+   `uuid` from the same user record. No ID token is needed for either lookup.
+   Authentik does not display the verification code
    on its passkey page. Approve only what you just opened from the Agent
    Vault panel and never follow a link sent in chat.
 
 Sources: [Device code flow](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/device_code/)
 · [OAuth provider](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/)
+· [Users API](https://docs.goauthentik.io/developer-docs/api/reference/core-users-list/)
 · [Passkey enrollment](https://docs.goauthentik.io/add-secure-apps/flows-stages/stages/authenticator_webauthn/)
 
 ### Other providers
@@ -46,8 +51,10 @@ Sources: [Device code flow](https://docs.goauthentik.io/add-secure-apps/provider
 A disposable Keycloak 26.8.4 client with device authentication enabled,
 client authentication disabled, **Use Refresh Tokens** off, and a 5-minute
 access-token lifespan issued a compatible ID token and a complete
-verification link. The tested Keycloak browser flow used a disposable
-password plus separate confirmation. It did not show the code on the
+verification link. An unlicensed Infisical instance verified the ID token
+and issued a session for the Keycloak identity's granted bundle. The tested
+Keycloak browser flow used a disposable password plus separate confirmation.
+It did not show the code on the
 confirmation screen. Configure and verify a fresh-WebAuthn browser flow
 before using it for passkey approval. [Keycloak device grant](https://www.keycloak.org/securing-apps/oidc-layers)
 

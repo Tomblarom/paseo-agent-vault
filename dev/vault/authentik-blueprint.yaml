@@ -1,0 +1,53 @@
+version: 1
+metadata:
+  name: Vault Device Approval Fixture
+entries:
+  - model: authentik_flows.flow
+    id: device-flow
+    identifiers: {slug: fixture-device}
+    attrs: {name: Fixture Device, title: Fixture Device, designation: stage_configuration, authentication: require_authenticated}
+  - model: authentik_brands.brand
+    identifiers: {default: true}
+    attrs:
+      flow_device_code: !KeyOf device-flow
+  - model: authentik_flows.flow
+    id: approve-flow
+    identifiers: {slug: fixture-approval}
+    attrs: {name: Fixture Approval, title: "Approve %(app)s", designation: authorization, authentication: require_authenticated}
+  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+    id: passkey
+    identifiers: {name: fixture-fresh-passkey}
+    attrs:
+      device_classes: [webauthn]
+      not_configured_action: deny
+      last_auth_threshold: seconds=0
+      webauthn_user_verification: required
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      order: 10
+      target: !KeyOf approve-flow
+      stage: !KeyOf passkey
+  - model: authentik_stages_authenticator_webauthn.authenticatorwebauthnstage
+    identifiers: {name: default-authenticator-webauthn-setup}
+    attrs: {resident_key_requirement: required, user_verification: required}
+  - model: authentik_providers_oauth2.oauth2provider
+    id: provider
+    identifiers: {name: Fixture OIDC}
+    attrs:
+      authorization_flow: !KeyOf approve-flow
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      client_type: public
+      client_id: fixture-device-client
+      redirect_uris: []
+      grant_types: ["urn:ietf:params:oauth:grant-type:device_code"]
+      access_code_validity: minutes=5
+      access_token_validity: minutes=5
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+      include_claims_in_id_token: false
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [scope_name, openid]]
+  - model: authentik_core.application
+    identifiers: {slug: fixture-oidc}
+    attrs:
+      name: Vault Fixture Approval
+      provider: !KeyOf provider

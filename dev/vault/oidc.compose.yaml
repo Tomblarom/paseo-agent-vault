@@ -1,0 +1,26 @@
+services:
+  db:
+    ports:
+      - "127.0.0.1:49081:49081"
+  vault:
+    environment:
+      # The disposable issuer shares the fixture network namespace.
+      ALLOW_INTERNAL_IP_CONNECTIONS: "true"
+  authentik:
+    network_mode: service:db
+    profiles: [oidc]
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
+    command: server
+    env_file: "${VAULT_FIXTURE_STATE:?}/authentik.env"
+  authentik-worker:
+    network_mode: service:db
+    profiles: [oidc]
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
+    command: worker
+    env_file: "${VAULT_FIXTURE_STATE:?}/authentik.env"
+    environment:
+      AUTHENTIK_LISTEN__HTTP: "127.0.0.1:49181"
+      AUTHENTIK_LISTEN__HTTPS: "127.0.0.1:49182"
+      AUTHENTIK_LISTEN__METRICS: "127.0.0.1:49183"
+    volumes:
+      - ./authentik-blueprint.yaml:/blueprints/fixture-vault.yaml:ro

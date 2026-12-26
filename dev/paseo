@@ -13,13 +13,15 @@ case "$state/" in "$production/"*) exit 2;; esac
 listen=127.0.0.1:46729
 
 if [[ "${1:-}" == init && $# == 1 ]]; then
+  web_ui=false
+  [[ ${PASEO_FIXTURE_WEB:-} != 1 ]] || web_ui=true
   mkdir -m 700 -- "$state"
   mkdir -m 700 -- "$state/daemon" "$state/home"
-  cat > "$state/daemon/config.json" <<'JSON'
+  cat > "$state/daemon/config.json" <<JSON
 {
   "pluginsEnabled": true,
-  "daemon": { "listen": "127.0.0.1:46729", "relay": { "enabled": false } },
-  "features": { "webUi": { "enabled": false }, "dictation": { "enabled": false }, "voiceMode": { "enabled": false } }
+  "daemon": { "listen": "127.0.0.1:46729", "relay": { "enabled": false }, "mcp": { "injectIntoAgents": true } },
+  "features": { "webUi": { "enabled": $web_ui }, "dictation": { "enabled": false }, "voiceMode": { "enabled": false } }
 }
 JSON
   exit

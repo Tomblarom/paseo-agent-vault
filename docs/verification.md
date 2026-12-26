@@ -117,3 +117,30 @@ unapproved and cleared the pending journal entry.
 GitHub rendered the README and served all four PNGs byte-for-byte as reviewed.
 
 Registry intake: [Agent Vault submission](https://github.com/getpaseo/plugins/issues/7474).
+
+## 0.2.0 disposable acceptance
+
+The run used Paseo 0.22.4, unlicensed Infisical v0.167.31, Infisical Proxy
+CLI 0.46.4, Authentik 2026.11.1, and Keycloak 26.8.4. The Paseo daemon,
+browser profile and service state were disposable. Provider and Vault
+listeners used loopback. HTTPS to the protected sample service used the
+verified proxy CA.
+
+| Check | Result |
+| --- | --- |
+| First-time connection | Saved the addresses, issuer, IDs, two bundles and CA fingerprint through Paseo's installed plugin UI. The host pin, discovery, Vault API and proxy connection checks all passed. Configured the synthetic Vault project through its public API. The walkthrough by a fresh operator using only the public guide is pending. |
+| Authentik without Consent | Two short-spaced requests in the same signed-in browser each remained pending until a distinct WebAuthn assertion. The provider completed approval with one simulated passkey confirmation and issued no refresh token. Leaving a third challenge yielded no assertion and no token. The passkey page showed the application name from `%(app)s`. It did not display the user code. |
+| Phone-sized Paseo web panel | In a 390 × 844 viewport, opened approval from the live panel and confirmed the virtual passkey for both `read-fixture` and `manage-fixture`. Before approval the panel showed the requested bundle. For each request, the actual active Vault session named exactly that bundle with no separately supplied services, and the panel showed the matching discovered services. The manual fixture used **Prepare passkey approval** to reach the ready panel. A mobile push notification and the native iOS/Android prompt were not exercised. |
+| Keycloak interoperability | A public client with the device grant enabled and refresh disabled used its complete verification URL, issued a 300-second ID token without a refresh token, and completed an unlicensed Infisical OIDC login and named-bundle mint. The tested Keycloak browser flow had a separate confirmation and did not display the comparison code. A Keycloak WebAuthn-only profile was not tested. |
+| Duplicate and reload | A second SDK start with another allowed bundle returned the first bundle and same verification link. Reload dropped that pending request. Wrong subject, provider denial, timer expiry and canceled requests were verified with bounded local test dispatchers. |
+| Paste and revoke | A 9-hour and an unlimited session were refused and shown as revoked by Vault. A 5-minute token still activated a lease and manual revocation succeeded. The SDK results did not contain the submitted token. |
+| Upgrade | Installed the public v0.1.0 code on the isolated daemon, approved an 8-hour session, and reloaded the v0.2.0 code from the same directory source. The recovered lease preserved its 5-hour soft deadline, 7-hour hard cutoff and original Vault expiry. |
+| Guard | A dedicated project Admin identity used public APIs on unlicensed Vault. It revoked unlimited and 9-hour sessions of a watched identity, left its 7-hour session active, and delivered three session notices plus a heartbeat to a local JSON receiver. Restart produced a new heartbeat with no repeated session notices. The standalone container built locally. The Git-tag build example awaits a published tag. |
+| Outputs | Inspected the light, dark and mobile panel captures and the icon. The panel captures show sample bundles and services, with no host or path chrome or hover cards. The mobile image shows a canceled disposable verification code. Scanned the isolated container and daemon logs for JWT shapes, session token shapes, known active session credentials and proxy encodings, the proxy token, and the remaining Authentik device codes. No matches were found. |
+
+TypeScript and 21 plugin tests passed, including upgrade recovery,
+cancellation, fixed TTL, bundle scope, and denial. All four companion tests
+passed. The isolated daemon had neither a Claude nor a Codex login, so the
+real-provider work, expiry, revoke and re-approval sequence was not repeated
+for v0.2.0. Infisical Cloud and public-provider account tests remain unverified.
+The v0.2.0 independent security review is pending.

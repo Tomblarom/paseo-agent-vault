@@ -20,8 +20,9 @@ Paseo daemon and Vault instance used disposable state.
 
 - Paseo's authenticated plugin RPCs and host settings are administrative capabilities.
   There is no independent human-presence assertion in the 0.22.4 API. Keep control
-  over token issuance, daemon access, and host settings. A settings writer can redirect
-  a future approval if the operator accepts the changed destinations. Existing leases
+  over token issuance, daemon access, and host settings. In token-only
+  configurations, a settings writer can redirect a future approval if the operator
+  accepts the changed destinations. Existing leases
   and pending revokes retain their original Vault and proxy destinations.
 - The broker scopes tools using Paseo's execution context. It relies on the daemon to
   protect workspace identity and authorize tool dispatch. Host access under the daemon's

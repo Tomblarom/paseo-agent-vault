@@ -68,3 +68,45 @@ place of `down`. Remove the dedicated fixture directory after both services stop
 The wrapper's `fixture-node` command can run a local SDK check copied into the Paseo
 fixture directory. It verifies the daemon and passes the verified endpoint to the
 script as `FIXTURE_PASEO_URL` in an isolated environment.
+
+## Try passkey approval from an empty daemon
+
+Start with a new fixture directory. Authentik 2026.11.1 adds a loopback listener
+on port 49081. The bundled Paseo web app is available on port 46729.
+
+```bash
+clear
+fixture_root=$(mktemp -d)
+export VAULT_FIXTURE_STATE="$fixture_root/vault"
+export VAULT_FIXTURE_OIDC=1
+export PASEO_FIXTURE_STATE="$fixture_root/paseo"
+export PASEO_FIXTURE_WEB=1
+dev/vault/fixture up
+dev/vault/fixture oidc
+dev/paseo init
+dev/paseo daemon start --timeout 45 --json
+dev/paseo daemon status --json
+```
+
+Verify the isolated home and listener as above. Open the Paseo web app
+at `http://127.0.0.1:46729` in a fresh browser profile. Install the plugin
+through Settings, or use `dev/paseo plugin install "$PWD"` for this checkout.
+Allow it in the browser when prompted. The daemon starts without a model
+provider login. Use a disposable workspace and the manual **Prepare passkey
+approval** button to test both the code and the selected bundle without a
+model-provider account.
+
+Create the sample project, a bundle for its service, and a proxy as above.
+Create a synthetic Authentik administrator at
+`http://localhost:49081/if/flow/initial-setup/`. The fixture blueprint installs
+the public `fixture-device-client` and an authorization flow with no separate
+consent. Enroll a passkey for the approver in Authentik.
+Use issuer `http://localhost:49081/application/o/fixture-oidc/`. In the
+disposable Infisical UI only, use OIDC discovery base
+`http://127.0.0.2:49081/application/o/fixture-oidc`. Both containers reach
+that listener in their shared test network namespace. The issuer value
+remains the exact `localhost` value. Follow the [admin setup](../docs/passkey-setup.md)
+for the bound subject, audience, one-use limit, bundle grants and host file.
+
+Keep the same exported fixture variables for stopping and purging. Remove the
+fresh fixture directory after teardown and close the isolated browser profile.
