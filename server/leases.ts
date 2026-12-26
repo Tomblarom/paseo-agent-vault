@@ -394,7 +394,8 @@ export class Leases {
         });
         return;
       }
-      const policyChanged = JSON.stringify(result.services) !== JSON.stringify(lease.services);
+      const policyChanged = JSON.stringify(result.services) !== JSON.stringify(lease.services) ||
+        Boolean(lease.bundle && result.bundle !== lease.bundle);
       if (policyChanged || result.expiresAt < lease.expiresAt) this.closeRuntime(lease.id);
       const ca = !policyChanged && (!runtime || result.expiresAt < lease.expiresAt)
         ? await this.network.verifyProxy(lease.site, lease.token) : undefined;

@@ -79,10 +79,11 @@ const deviceView = z.object({
   verificationUrl: z.string().nullable(),
   codePrefilled: z.boolean(),
   message: z.string().nullable(),
+  choices: z.array(bundleName).max(41).default([]),
 });
 export type DeviceView = z.output<typeof deviceView>;
 export const getDevice = defineRpc({ name: "device.status", input: workspace, output: deviceView });
-export const startDevice = defineRpc({ name: "device.start", input: workspace, output: deviceView });
+export const startDevice = defineRpc({ name: "device.start", input: workspace.extend({ bundle: bundleName.optional() }), output: deviceView });
 export const cancelDevice = defineRpc({ name: "device.cancel", input: workspace, output: deviceView });
 export const testConnection = defineRpc({
   name: "vault.test-connection", input: z.object({}),

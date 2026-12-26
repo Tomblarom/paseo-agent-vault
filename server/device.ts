@@ -154,7 +154,7 @@ function checkJwt(token: string, pins: Pins) {
 
 const empty = (status: DeviceView["status"], message: string | null = null): DeviceView => ({
   status, bundle: null, approvalMinutes: null, reason: null, expiresAt: null, code: null,
-  verificationUrl: null, codePrefilled: false, message,
+  verificationUrl: null, codePrefilled: false, message, choices: [],
 });
 
 type Pending = {
@@ -174,6 +174,7 @@ export class DeviceApprovals {
   private config?: Config;
   private requests = new Map<string, Pending>();
   private outcomes = new Map<string, DeviceView>();
+  private polls = new Set<Promise<void>>();
   private closed = false;
 
   constructor(private readonly leases: Leases) {}
@@ -210,8 +211,14 @@ export class DeviceApprovals {
   }
 
   view(workspaceId: string): DeviceView {
-    return this.requests.get(workspaceId)?.view ?? this.outcomes.get(workspaceId) ??
-      empty(this.config?.status === "ready" && enabled(this.config.values) ? "idle" : "disabled");
+    const pending = this.requests.get(workspaceId);
+    if (pending) return pending.view;
+    const values = this.config?.status === "ready" ? this.config.values : undefined;
+    if (!values || !enabled(values)) return empty("disabled");
+    return {
+      ...(this.outcomes.get(workspaceId) ?? empty("idle")),
+      choices: [...new Set([values.defaultBundle, ...values.allowedBundles])].filter(name => name.length > 0),
+    };
   }
 
   private finish(workspaceId: string, pending: Pending, outcome: DeviceView) {
@@ -230,10 +237,11 @@ export class DeviceApprovals {
     return this.view(workspaceId);
   }
 
-  close() {
+  async close() {
     this.closed = true;
     for (const id of this.requests.keys()) this.cancel(id);
     this.outcomes.clear();
+    await Promise.allSettled(this.polls);
   }
 
   async start(workspaceId: string, workspaceName: string, bundle?: string, reason?: string, notify = false): Promise<DeviceView> {
@@ -280,10 +288,11 @@ export class DeviceApprovals {
         codePrefilled: Boolean(flow.verification_uri_complete), expiresAt: deadline };
       if (notify) void this.leases.requestDevice(workspaceId, safeText(workspaceName), checkedBundle,
         config.values.approvalMinutes, pending.id).catch(() => undefined);
-      void this.poll(workspaceId, pending, pins, site, metadata, flow, checkedBundle, deadline).catch(error => {
+      const task = this.poll(workspaceId, pending, pins, site, metadata, flow, checkedBundle, deadline).catch(error => {
         if (!signal.aborted) this.finish(workspaceId, pending, empty("error", error instanceof VaultError
           ? error.message : "The passkey request could not be completed."));
-      });
+      }).finally(() => this.polls.delete(task));
+      this.polls.add(task);
     } catch (error) {
       if (!signal.aborted) this.finish(workspaceId, pending, empty("error", error instanceof VaultError
         ? error.message : "The passkey request could not start."));
@@ -326,6 +335,7 @@ export class DeviceApprovals {
       if (!tokens.success) throw new VaultError("The provider must return an ID token and no refresh token. Request only openid.");
       checkJwt(tokens.data.id_token, pins);
       signal.throwIfAborted();
+      if (Date.now() >= deadline) break;
       pending.view = { ...pending.view, status: "checking", code: null, verificationUrl: null };
       let issued: string | undefined;
       try {

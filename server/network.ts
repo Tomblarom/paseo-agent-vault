@@ -225,20 +225,26 @@ export async function discover(site: Endpoints, token: string):
 export async function verifyProxy(site: Endpoints, token: string): Promise<string> {
   const dispatcher = directAgent(site.proxyAddress);
   try {
-    const [trusted, advertised] = await Promise.all([
-      vaultCall(site, token, "/proxy-ca-fingerprints"),
-      fetch(site.proxy + "/_agent-vault/ca", {
-        dispatcher, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
-      }).then(json),
-    ]);
-    const fingerprints = z.object({ fingerprints: z.array(z.string()) }).safeParse(trusted);
+    const advertised = await fetch(site.proxy + "/_agent-vault/ca", {
+      dispatcher, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+    }).then(json);
     const certificate = z.object({ certificate: z.string() }).safeParse(advertised);
-    if (!fingerprints.success || !certificate.success) throw new VaultError("Proxy CA verification is unavailable.");
-    const pem = certificate.data.certificate;
-    const actual = fingerprint(new X509Certificate(pem).fingerprint256);
-    if (!fingerprints.data.fingerprints.some(expected => fingerprint(expected) === actual) ||
-        (site.pin && site.pin !== actual)) throw new VaultError("The proxy CA does not match Vault.");
-    return new X509Certificate(pem).toString();
+    if (!certificate.success) throw new VaultError("Proxy CA verification is unavailable.");
+    const pem = new X509Certificate(certificate.data.certificate);
+    const actual = fingerprint(pem.fingerprint256);
+    if (site.pin) {
+      if (site.pin !== actual) throw new VaultError("The proxy CA does not match the saved fingerprint.");
+    } else {
+      // Undocumented CLI compatibility route, verified on Infisical v0.167.31.
+      // The public setup uses the administrator's SHA-256 pin from Vault.
+      const trusted = await vaultCall(site, token, "/proxy-ca-fingerprints").catch(() => null);
+      const fingerprints = z.object({ fingerprints: z.array(z.string()) }).safeParse(trusted);
+      if (!fingerprints.success) throw new VaultError("Copy the proxy's SHA-256 fingerprint from Vault into Agent Vault settings.");
+      if (!fingerprints.data.fingerprints.some(expected => fingerprint(expected) === actual)) {
+        throw new VaultError("The proxy CA does not match Vault.");
+      }
+    }
+    return pem.toString();
   } finally {
     await dispatcher.destroy();
   }

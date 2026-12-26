@@ -30,6 +30,7 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
   const [hasPaste, setHasPaste] = useState(false);
   const [clipboardReady, setClipboardReady] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
+  const [selectedBundle, setSelectedBundle] = useState<string>();
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const token = useRef("");
   const input = useRef<TextInput>(null);
@@ -101,7 +102,9 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
   };
   const manageRequest = (operation: "start" | "cancel") => {
     setMessage("");
-    void (operation === "start" ? start : cancel)({ workspaceId }).then(result => {
+    void (operation === "start" ? start({ workspaceId,
+      bundle: device?.choices.includes(selectedBundle ?? "") ? selectedBundle : undefined })
+      : cancel({ workspaceId })).then(result => {
       if (result.message) setMessage(result.message);
       return approval.refetch();
     }).catch(() => setMessage(t("actionFailed")));
@@ -150,6 +153,10 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
             {device.expiresAt !== null && <Text style={{ color }}>{t("expires", { time: remaining(device.expiresAt) })}</Text>}
           </>}
           {device.message && <Text accessibilityLiveRegion="polite" style={{ color }}>{device.message}</Text>}
+          {!pending && device.choices.length > 1 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {device.choices.map(name => button(name, () => setSelectedBundle(name), false,
+              name !== (device.choices.includes(selectedBundle ?? "") ? selectedBundle : device.choices[0])))}
+          </View>}
           {pending ? button(t("cancel"), () => manageRequest("cancel"), false, true)
             : button(t("prepare"), () => manageRequest("start"), false, true)}
         </View>}
