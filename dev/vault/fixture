@@ -64,8 +64,9 @@ case "${1:-}" in
       "${compose[@]}" exec -T db createdb -U fixture authentik
     fi
     "${compose[@]}" up -d --no-deps authentik authentik-worker
-    for ((attempt=0; attempt<12; attempt++)); do
-      if "${compose[@]}" exec -T authentik-worker ak apply_blueprint fixture-vault.yaml >/dev/null 2>&1 &&
+    for ((attempt=0; attempt<60; attempt++)); do
+      if curl -q --noproxy '*' --max-time 3 -fsS http://localhost:49081/-/health/ready/ -o /dev/null 2>/dev/null &&
+        "${compose[@]}" exec -T authentik-worker ak apply_blueprint fixture-vault.yaml >/dev/null 2>&1 &&
         curl -q --noproxy '*' --max-time 5 -fsS http://localhost:49081/application/o/fixture-oidc/.well-known/openid-configuration -o /dev/null 2>/dev/null; then
         printf 'The disposable Authentik provider is ready.\n'
         exit 0
