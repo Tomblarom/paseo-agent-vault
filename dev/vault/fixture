@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set +x
+set -euo pipefail
+umask 077
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+repo=$(cd -- "$here/../.." && pwd -P)
+: "${VAULT_FIXTURE_STATE:?Set this to a dedicated directory outside the checkout}"
+export VAULT_FIXTURE_STATE
+VAULT_FIXTURE_STATE=$(realpath -m -- "$VAULT_FIXTURE_STATE")
+case "$VAULT_FIXTURE_STATE/" in "$repo/"*|/) exit 2;; esac
+mkdir -p -- "$VAULT_FIXTURE_STATE"
+[[ -O "$VAULT_FIXTURE_STATE" && $(stat -c '%a' "$VAULT_FIXTURE_STATE") == 700 ]]
+project="paseo-vault-fixture-$(printf '%s' "$VAULT_FIXTURE_STATE" | sha256sum | cut -c1-12)"
+compose=(docker --host unix:///var/run/docker.sock compose --env-file /dev/null --project-name "$project" --file "$here/compose.yaml")
+
+case "${1:-}" in
+  up)
+    mkdir -p "$VAULT_FIXTURE_STATE/tls"
+    if [[ ! -f "$VAULT_FIXTURE_STATE/server.env" ]]; then
+      openssl req -x509 -newkey rsa:2048 -nodes -days 14 -subj /CN=db \
+        -addext subjectAltName=DNS:db,DNS:fixture-mcp -keyout "$VAULT_FIXTURE_STATE/tls/key.pem" \
+        -out "$VAULT_FIXTURE_STATE/tls/cert.pem" 2>/dev/null
+      printf 'ENCRYPTION_KEY=%s\nAUTH_SECRET=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" > "$VAULT_FIXTURE_STATE/server.env"
+    fi
+    touch "$VAULT_FIXTURE_STATE/proxy.env"
+    "${compose[@]}" up -d db redis vault upstream
+    curl -q --noproxy '*' --retry 90 --retry-delay 2 --retry-connrefused \
+      --retry-all-errors --max-time 5 -fsS http://127.0.0.1:46808/api/status -o /dev/null 2>/dev/null ||
+      { printf 'The disposable Vault API did not become ready.\n' >&2; exit 1; }
+    ;;
+  proxy)
+    IFS= read -rsp 'Paste the disposable proxy token: ' proxy_token
+    printf '\n' >&2
+    [[ "$proxy_token" =~ ^[[:alnum:]_.-]+$ ]]
+    printf 'INFISICAL_AGENT_VAULT_PROXY_TOKEN=%s\n' "$proxy_token" > "$VAULT_FIXTURE_STATE/proxy.env"
+    unset proxy_token
+    "${compose[@]}" --profile proxy up -d proxy
+    curl -q --noproxy '*' --retry 20 --retry-delay 2 --retry-connrefused \
+      --retry-all-errors --max-time 5 -fsS http://127.0.0.1:47323/_agent-vault/ca -o /dev/null 2>/dev/null ||
+      { printf 'The disposable Vault proxy did not become ready.\n' >&2; exit 1; }
+    ;;
+  down)
+    "${compose[@]}" --profile proxy down
+    ;;
+  *)
+    printf 'Usage: %s up|proxy|down\n' "$0" >&2
+    exit 2
+    ;;
+esac

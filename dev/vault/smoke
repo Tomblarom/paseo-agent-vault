@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set +x
+set -euo pipefail
+umask 077
+
+vault=http://127.0.0.1:46808/api/v1/agent-vault/session
+proxy=http://127.0.0.1:47323
+ca=$(mktemp)
+trap 'rm -f -- "$ca"' EXIT
+curl -q --noproxy '*' -fsS --max-time 5 "$proxy/_agent-vault/ca" | jq -er .certificate > "$ca"
+
+IFS= read -rsp 'Paste a disposable session token. This check revokes it: ' token
+printf '\n' >&2
+[[ "$token" =~ ^agv_[[:alnum:]_-]+$ ]]
+
+vault_request() {
+  printf 'header = "Authorization: Bearer %s"\n' "$token" |
+    curl -q --noproxy '*' --max-time 5 -fsS -K - -X "$1" "$vault/$2"
+}
+
+proxy_request() {
+  printf 'proxy = "http://x-agent-vault:%s@127.0.0.1:47323"\ncacert = "%s"\n' "$token" "$ca" |
+    curl -q --noproxy '' --max-time 5 -fsS -K - "$@"
+}
+
+if curl -q --noproxy '' --proxy "$proxy" --cacert "$ca" --max-time 5 -fsS \
+  https://db/check >/dev/null 2>&1; then
+  printf 'Unexpected access before approval.\n' >&2
+  exit 1
+fi
+
+vault_request GET services | jq -e '(.session.expiresAt | type) == "string"' >/dev/null
+fingerprint=$(openssl x509 -in "$ca" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+vault_request GET proxy-ca-fingerprints | jq -e --arg hash "$fingerprint" \
+  '.fingerprints | any(ascii_downcase | sub("^sha256:"; "") | gsub(":"; "") == $hash)' >/dev/null
+
+proxy_request https://db/check | jq -e '.fixture == "ok"' >/dev/null
+proxy_request https://fixture-mcp/mcp -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fixture_ping","arguments":{}}}' |
+  jq -e '.result.content[0].text == "fixture-ok"' >/dev/null
+vault_request POST revoke >/dev/null
+
+for ((attempt=0; attempt<20; attempt++)); do
+  if ! proxy_request https://db/check >/dev/null 2>&1; then
+    printf 'Vault expiry, CA, HTTP, MCP and self-revocation checks passed.\n'
+    exit 0
+  fi
+  sleep 1
+done
+printf 'Proxy still granted access after revocation.\n' >&2
+exit 1

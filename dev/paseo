@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set +x
+set -euo pipefail
+umask 077
+
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+repo=$(cd -- "$here/.." && pwd -P)
+: "${PASEO_FIXTURE_STATE:?Set this to a dedicated directory outside the checkout}"
+state=$(realpath -m -- "$PASEO_FIXTURE_STATE")
+case "$state/" in "$repo/"*|/) exit 2;; esac
+production=$(realpath -m -- "$HOME/.paseo")
+case "$state/" in "$production/"*) exit 2;; esac
+listen=127.0.0.1:46729
+
+if [[ "${1:-}" == init && $# == 1 ]]; then
+  mkdir -m 700 -- "$state"
+  mkdir -m 700 -- "$state/daemon" "$state/home"
+  cat > "$state/daemon/config.json" <<'JSON'
+{
+  "pluginsEnabled": true,
+  "daemon": { "listen": "127.0.0.1:46729", "relay": { "enabled": false } },
+  "features": { "webUi": { "enabled": false }, "dictation": { "enabled": false }, "voiceMode": { "enabled": false } }
+}
+JSON
+  exit
+fi
+
+home="$state/daemon"
+user_home="$state/home"
+for dir in "$state" "$home" "$user_home"; do
+  [[ -O "$dir" && ! -L "$dir" && $(stat -c '%a' "$dir") == 700 ]]
+done
+[[ -f "$home/config.json" && ! -L "$home/config.json" ]]
+jq -e --arg listen "$listen" \
+  '.daemon.listen == $listen and .daemon.relay.enabled == false' "$home/config.json" >/dev/null
+
+[[ $# -gt 0 ]]
+if [[ -f "$home/paseo.pid" ]]; then
+  [[ ! -L "$home/paseo.pid" ]]
+  jq -e --arg listen "$listen" '.listen == null or .listen == $listen' "$home/paseo.pid" >/dev/null
+fi
+
+for arg; do
+  case "$arg" in --home*|--host*|--hub*|--port*|--relay*) exit 2;; esac
+done
+if [[ "${1:-}" == daemon && "${2:-}" =~ ^(start|run)$ && ! -f "$home/paseo.pid" ]]; then
+  [[ -z "$(ss -ltnH 'sport = :46729')" ]]
+fi
+
+cli=$(command -v paseo)
+exec env -i HOME="$user_home" USER="$(id -un)" PATH="$PATH" "$cli" --home "$home" "$@"
