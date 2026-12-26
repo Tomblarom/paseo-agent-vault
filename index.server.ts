@@ -1,8 +1,12 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { approvalInput, approveLease, getLease, revokeLease, settings } from "./shared/contracts";
+import {
+  approvalInput, approveLease, bundleName, cancelDevice, getDevice, getLease, revokeLease,
+  settings, startDevice, testConnection,
+} from "./shared/contracts";
 import { Isolation } from "./server/isolation";
 import { Leases } from "./server/leases";
+import { DeviceApprovals } from "./server/device";
 import { httpCall, httpTarget, mcpCall, redact, VaultError } from "./server/network";
 
 const names = ["agent_vault_status", "agent_vault_http", "agent_vault_mcp"] as const;
@@ -17,10 +21,14 @@ const refusal = (text: string) => ({
 export default function activate(server: PluginServerContext) {
   const isolation = new Isolation();
   const leases = new Leases(server.notifications, () => isolation.state);
+  const devices = new DeviceApprovals(leases);
   const preference = server.registerSettings(settings);
+  // Paseo 0.22.4's plugin subprocess inherits PASEO_HOME. The documented
+  // server.dataDir API was not yet released. Preserve the v0.1.0 journal path.
   const home = process.env.PASEO_HOME;
   const apply = (state: Awaited<ReturnType<typeof preference.read>>) => {
     leases.setConfig(state);
+    devices.update(state);
     void isolation.configure(state.status === "ready" && state.values.bubblewrap, home);
   };
   let observed = false;
@@ -31,14 +39,22 @@ export default function activate(server: PluginServerContext) {
   const status = defineAgentTool({
     name: names[0],
     description: "See Agent Vault status and available services. Optionally notify the user to request workspace approval.",
-    input: z.object({ requestApproval: z.boolean().optional() }),
-    execute({ requestApproval }, { agent, paseo }) {
+    input: z.object({
+      requestApproval: z.boolean().optional(),
+      bundle: bundleName.optional().describe("Requested access bundle from those allowed by the administrator."),
+      reason: z.string().max(180).optional().describe("Short reason for the person approving. Never include a credential."),
+    }),
+    async execute({ requestApproval, bundle, reason }, { agent, paseo }) {
       leases.setPaseo(paseo);
       if (!agent.workspaceId) return refusal("This agent has no workspace.");
       const view = leases.view(agent.workspaceId);
       if (view.phase === "paused") return refusal("Agent Vault access is paused until Vault can verify the existing approval.");
-      if (requestApproval && view.phase === "unapproved") {
-        leases.request(agent.workspaceId);
+      if (requestApproval || bundle) {
+        const workspace = await paseo.workspaces.ref(agent.workspaceId).refresh().catch(() => undefined);
+        if (!workspace || workspace.archivingAt) return refusal("This workspace is unavailable.");
+        const device = await devices.start(agent.workspaceId, workspace.name, bundle, reason, true);
+        if (device.status === "disabled") leases.request(agent.workspaceId);
+        else if (device.message) return refusal(device.message);
         return refusal("Agent Vault approval is needed. A notice was requested.");
       }
       if (view.phase !== "active" && view.phase !== "draining") return refusal("Agent Vault access is " + view.phase + ".");
@@ -153,22 +169,41 @@ export default function activate(server: PluginServerContext) {
   server.addHook("agent.archive.after", async ({ agent }) => { leases.removeDelivery(agent.id); });
   server.addHook("workspace.archive.after", async ({ workspace }, { paseo }) => {
     leases.setPaseo(paseo);
+    devices.cancel(workspace.id);
     await leases.revoke(workspace.id);
   });
   server.handle(getLease, ({ workspaceId }, { paseo }) => {
     leases.setPaseo(paseo);
     return leases.view(workspaceId);
   });
-  server.handle(approveLease, (input, { paseo }) => {
+  server.handle(approveLease, async (input, { paseo }) => {
     const parsed = approvalInput.safeParse(input);
     if (!parsed.success) return { ok: false as const, message: "Invalid Agent Vault approval request." };
     const { workspaceId, revision, paste } = parsed.data;
     leases.setPaseo(paseo);
-    return leases.approve(workspaceId, revision, paste);
+    if (["starting", "ready", "checking"].includes(devices.view(workspaceId).status)) {
+      return { ok: false as const, message: "Cancel the pending passkey request before using a session token." };
+    }
+    try {
+      const site = await devices.pasteSite();
+      return leases.approve(workspaceId, revision, paste, site ? { site } : undefined);
+    } catch (error) {
+      return { ok: false as const, message: error instanceof VaultError
+        ? error.message : "The Vault connection settings could not be checked." };
+    }
   });
   server.handle(revokeLease, ({ workspaceId }, { paseo }) => {
     leases.setPaseo(paseo);
+    devices.cancel(workspaceId);
     return leases.revoke(workspaceId);
   });
-  return () => { unwatch(); return leases.close(); };
+  server.handle(getDevice, ({ workspaceId }) => devices.view(workspaceId));
+  server.handle(startDevice, async ({ workspaceId }, { paseo }) => {
+    leases.setPaseo(paseo);
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh().catch(() => undefined);
+    return workspace && !workspace.archivingAt ? devices.start(workspaceId, workspace.name) : devices.cancel(workspaceId);
+  });
+  server.handle(cancelDevice, ({ workspaceId }) => devices.cancel(workspaceId));
+  server.handle(testConnection, () => devices.test());
+  return () => { unwatch(); devices.close(); return leases.close(); };
 }

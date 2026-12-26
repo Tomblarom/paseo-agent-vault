@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const minute = 60_000;
 const connectionText = z.string().refine(value => !/agv_/i.test(value));
+export const bundleName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
 
 export const settings = defineSettings({
   id: "vault",
@@ -17,11 +18,17 @@ export const settings = defineSettings({
     approvalMinutes: z.number().int().min(1).max(52_596_000).default(300),
     graceMinutes: z.number().int().min(0).max(52_596_000).default(120),
     reminderMinutes: z.number().int().min(0).max(52_596_000).default(15),
+    issuer: z.string().max(512).and(connectionText).default(""),
+    clientId: z.string().max(255).and(connectionText).default(""),
+    vaultProjectId: z.union([z.uuid(), z.literal("")]).default(""),
+    vaultIdentityId: z.union([z.uuid(), z.literal("")]).default(""),
+    defaultBundle: z.union([bundleName, z.literal("")]).default(""),
+    allowedBundles: z.array(bundleName).max(40).default([]),
   }),
 });
 export type VaultSettings = z.output<typeof settings.schema>;
 
-const workspace = z.object({ workspaceId: z.string().min(1).max(256) });
+export const workspace = z.object({ workspaceId: z.string().min(1).max(256) });
 export const phase = z.enum(["unapproved", "checking", "paused", "active", "draining", "revoking", "unavailable"]);
 export const view = z.object({
   phase,
@@ -39,6 +46,7 @@ export const view = z.object({
   toolDelivery: z.enum(["unknown", "available", "unavailable", "mixed"]),
   pending: z.number(),
   isolation: z.enum(["off", "checking", "available", "unavailable"]),
+  bundle: z.string().nullable().default(null),
 });
 export type LeaseView = z.output<typeof view>;
 const result = z.discriminatedUnion("ok", [
@@ -60,3 +68,23 @@ export const approveLease = defineRpc({
   output: result,
 });
 export const revokeLease = defineRpc({ name: "lease.revoke", input: workspace, output: result });
+
+const deviceView = z.object({
+  status: z.enum(["disabled", "blocked", "idle", "starting", "ready", "checking", "complete", "error"]),
+  bundle: z.string().nullable(),
+  approvalMinutes: z.number().nullable(),
+  reason: z.string().nullable(),
+  expiresAt: z.number().nullable(),
+  code: z.string().nullable(),
+  verificationUrl: z.string().nullable(),
+  codePrefilled: z.boolean(),
+  message: z.string().nullable(),
+});
+export type DeviceView = z.output<typeof deviceView>;
+export const getDevice = defineRpc({ name: "device.status", input: workspace, output: deviceView });
+export const startDevice = defineRpc({ name: "device.start", input: workspace, output: deviceView });
+export const cancelDevice = defineRpc({ name: "device.cancel", input: workspace, output: deviceView });
+export const testConnection = defineRpc({
+  name: "vault.test-connection", input: z.object({}),
+  output: z.array(z.object({ step: z.string(), ok: z.boolean(), message: z.string() })),
+});

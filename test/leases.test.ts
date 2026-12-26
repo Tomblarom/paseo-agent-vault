@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { ProxyAgent } from "undici";
 import { Leases } from "../server/leases";
+import { Journal } from "../server/journal";
 import { minute, settings } from "../shared/contracts";
 import type { VaultService } from "../server/network";
 
@@ -19,7 +20,7 @@ async function fixture(t: TestContext) {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-01-01T00:00:00Z") });
   const directory = await mkdtemp(join(tmpdir(), "vault-lease-test-"));
   const values = settings.schema.parse({ vaultUrl: "https://vault.example.com", proxyAddress: "127.0.0.1:17323" });
-  const expiresAt = Date.now() + 8 * 60 * minute;
+  let expiresAt = Date.now() + 7 * 60 * minute;
   let offline = false;
   let proxyCheck = async () => "sample-ca";
   const revoked = new Set<string>();
@@ -54,7 +55,8 @@ async function fixture(t: TestContext) {
     await Promise.all(instances.map(leases => leases.close()));
     await rm(directory, { recursive: true, force: true });
   });
-  return { start, notices, revoked, offline: (value: boolean) => { offline = value; },
+  return { start, directory, notices, revoked, offline: (value: boolean) => { offline = value; },
+    setExpiration: (value: number) => { expiresAt = value; },
     setProxyCheck: (value: typeof proxyCheck) => { proxyCheck = value; } };
 }
 
@@ -194,4 +196,40 @@ test("renewal requires a new token and replacement closes the prior generation",
   assert.equal(access.signal.aborted, true);
   assert.equal(leases.view("workspace").softAt! - first.softAt!, minute);
   access.finish();
+});
+
+test("refuses and revokes over-long and unlimited pasted sessions", async t => {
+  const fixtureState = await fixture(t);
+  const leases = await fixtureState.start();
+  for (const expiry of [Date.now() + 7 * 60 * minute + 6000, Infinity]) {
+    const token = session();
+    fixtureState.setExpiration(expiry);
+    const result = await leases.approve("workspace", "sample", token);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.message, /7 h maximum. Vault revoked it/);
+    assert.equal(fixtureState.revoked.has(token), true);
+    assert.throws(() => leases.getAccess("workspace"));
+  }
+});
+
+test("preserves v0.1.0 leases admitted with a longer Vault lifetime", async t => {
+  const fixtureState = await fixture(t);
+  const journal = await Journal.open(fixtureState.directory);
+  const now = Date.now();
+  const token = session();
+  const expiresAt = now + 8 * 60 * minute;
+  const softAt = now + 5 * 60 * minute;
+  const hardAt = now + 7 * 60 * minute;
+  fixtureState.setExpiration(expiresAt);
+  await journal.save({ version: 1, active: [{
+    id: "42000000-0000-4000-8000-000000000001", workspaceId: "workspace", token,
+    site: { vault: "https://vault.example.com", proxy: "http://127.0.0.1:17323" },
+    services: [sampleService], expiresAt, softAt, hardAt, reminderAt: null, reminded: false,
+  }], pending: [], notices: [] });
+  const leases = await fixtureState.start();
+  await leases.refresh();
+  assert.equal(leases.view("workspace").phase, "active");
+  assert.equal(leases.view("workspace").hardAt, hardAt);
+  assert.equal(leases.view("workspace").expiresAt, expiresAt);
+  assert.equal(fixtureState.revoked.has(token), false);
 });

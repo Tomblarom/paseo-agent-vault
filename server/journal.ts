@@ -18,6 +18,7 @@ const leaseSchema = z.object({
   expiresAt: z.number(),
   reminderAt: z.number().nullable(),
   reminded: z.boolean(),
+  bundle: z.string().max(64).nullable().optional(),
 }).refine(lease => lease.softAt <= lease.hardAt && lease.hardAt <= lease.expiresAt);
 export type Lease = z.output<typeof leaseSchema>;
 const noticeSchema = z.object({
@@ -91,6 +92,11 @@ export class Journal {
     return await this.read("leases.json") ?? { version: 1, active: [], pending: [], notices: [] };
   }
 
+  async loadApprovalPins(): Promise<unknown> {
+    await this.checkDirectory();
+    return this.readJson("approval.json", 16_384);
+  }
+
   async recover(): Promise<JournalState> {
     const state = await this.load();
     const pending = new Map(state.pending.map(lease => [lease.token, lease]));
@@ -121,6 +127,14 @@ export class Journal {
   }
 
   private async read(filename: string): Promise<JournalState | null> {
+    const value = await this.readJson(filename, sizeLimit);
+    if (value === undefined) return null;
+    const parsed = journalSchema.safeParse(value);
+    if (!parsed.success) throw new Error("Invalid journal format");
+    return parsed.data;
+  }
+
+  private async readJson(filename: string, maximumBytes: number): Promise<unknown> {
     const name = path.join(this.directory, filename);
     const file = await (async () => {
       const entry = await lstat(name);
@@ -130,17 +144,13 @@ export class Journal {
       if (error.code !== "ENOENT") throw error;
       return null;
     });
-    if (!file) return null;
+    if (!file) return undefined;
     try {
       const stat = await file.stat();
       if (!stat.isFile() || !ownerOnly(stat, 0o077) || stat.nlink !== 1 ||
-          stat.size > sizeLimit) throw new Error("Unsafe journal file");
+          stat.size > maximumBytes) throw new Error("Unsafe journal file");
       const contents = await file.readFile("utf8");
-      let value: unknown;
-      try { value = JSON.parse(contents); } catch { throw new SyntaxError("Incomplete journal data"); }
-      const parsed = journalSchema.safeParse(value);
-      if (!parsed.success) throw new Error("Invalid journal format");
-      return parsed.data;
+      try { return JSON.parse(contents); } catch { throw new SyntaxError("Incomplete journal data"); }
     } finally {
       await file.close();
     }

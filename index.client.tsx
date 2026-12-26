@@ -14,5 +14,10 @@ export default function activate(client: PluginClientContext) {
   client.addSettingsScreen({
     id: "vault", title: "Connection", icon: "ShieldCheck", Component: VaultPreferences,
   });
-  return () => {};
+  return client.onNotificationOpen(({ event, navigation }) => {
+    const workspaceId = event.data?.workspaceId;
+    if (typeof workspaceId !== "string") return;
+    navigation.openWorkspace({ workspaceId, focusHost: true });
+    client.workspaceLayout(workspaceId).open({ panelId: "agent-vault" });
+  });
 }

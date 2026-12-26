@@ -5,8 +5,9 @@ import { minute, settings, type LeaseView, type LeaseResult } from "../shared/co
 import { Journal, type JournalState, type Lease, type Notice } from "./journal";
 import {
   bindEndpoints, discover, parsePaste, publicOrigin, redact, selfRevoke,
-  transport, verifyProxy, VaultError,
+  transport, verifyProxy, VaultError, type Endpoints,
 } from "./network";
+import { formatDuration } from "../shared/duration";
 
 type Runtime = {
   dispatcher: ProxyAgent;
@@ -17,6 +18,7 @@ type Runtime = {
 };
 type Config = PluginSettingsState<typeof settings.schema>;
 type PaseoApi = PluginHandlerContext["paseo"];
+const clockSkewMs = 5_000;
 
 export class Leases {
   private state: JournalState = { version: 1, active: [], pending: [], notices: [] };
@@ -62,6 +64,10 @@ export class Leases {
   }
 
   setConfig(config: Config) { this.config = config; }
+  approvalPins() {
+    if (!this.journal || this.recoveryFailed || this.closed) throw new VaultError("Approval storage is unavailable.");
+    return this.journal.loadApprovalPins();
+  }
   setPaseo(paseo: PaseoApi) { this.paseo = paseo; }
   noteDelivery(agentId: string, workspace: string, delivers: boolean) {
     this.delivery.set(agentId, { workspace, delivers });
@@ -120,6 +126,7 @@ export class Leases {
   private notify(workspaceId: string, title: string, body: string, key?: string) {
     return this.notifications.send({
       title, body, open: { type: "workspace", workspaceId },
+      data: { workspaceId },
       ...(key ? { key } : {}),
     });
   }
@@ -129,6 +136,11 @@ export class Leases {
   request(workspaceId: string) {
     void this.notify(workspaceId, "Agent Vault approval requested",
       "Open Agent Vault in this workspace to review access.", "vault-request-" + workspaceId).catch(() => undefined);
+  }
+
+  requestDevice(workspaceId: string, workspaceName: string, bundle: string, approvalMinutes: number, id: string) {
+    return this.notify(workspaceId, "Agent Vault approval requested",
+      `${workspaceName} · ${bundle} · ${formatDuration(approvalMinutes)}`, "vault-device-" + id);
   }
 
   view(workspaceId: string): LeaseView {
@@ -154,6 +166,7 @@ export class Leases {
       graceMinutes: config?.graceMinutes ?? 120,
       softAt: lease?.softAt ?? null, hardAt: lease?.hardAt ?? null, expiresAt: lease?.expiresAt ?? null,
       services: lease?.services.map(service => redact(service.name, lease.token)) ?? [],
+      bundle: lease?.bundle ?? null,
       toolDelivery: !delivery.length ? "unknown" : delivery.every(item => item.delivers) ? "available"
         : delivery.every(item => !item.delivers) ? "unavailable" : "mixed",
     };
@@ -166,7 +179,11 @@ export class Leases {
     }));
   }
 
-  approve(workspaceId: string, revision: string, paste: string): Promise<LeaseResult> {
+  approve(workspaceId: string, revision: string, paste: string, trusted?: {
+    site: Endpoints;
+    bundle?: string;
+    signal?: AbortSignal;
+  }): Promise<LeaseResult> {
     return this.action(workspaceId, async () => {
       if (this.closed || this.recoveryFailed || !this.journal) throw new VaultError("Vault storage is unavailable.");
       if (this.approvals.has(workspaceId)) throw new VaultError("An approval is already being checked.");
@@ -177,24 +194,26 @@ export class Leases {
       const ticket = Symbol();
       this.approvals.set(workspaceId, ticket);
       const current = () => !this.closed && this.approvals.get(workspaceId) === ticket &&
-        this.config?.status === "ready" && this.config.revision === revision;
+        this.config?.status === "ready" && this.config.revision === revision && !trusted?.signal?.aborted;
       let candidate: Lease | undefined;
       try {
         const token = parsePaste(paste);
         const workspace = await this.paseo?.workspaces.ref(workspaceId).refresh();
         if (!workspace || workspace.archivingAt) throw new VaultError("This workspace is unavailable.");
         if (!current()) throw new VaultError("Approval was canceled or settings changed.");
-        const site = await this.network.bindEndpoints(config.values);
+        const site = trusted?.site ?? await this.network.bindEndpoints(config.values);
         if (!current()) throw new VaultError("Approval was canceled or settings changed.");
         const discovery = await this.network.discover(site, token);
         if (!discovery || discovery.expiresAt <= Date.now()) {
           throw new VaultError("This Vault session is expired, revoked or invalid.");
         }
         const now = Date.now();
+        const maximumMinutes = config.values.approvalMinutes + config.values.graceMinutes;
         const softAt = Math.min(now + config.values.approvalMinutes * minute, discovery.expiresAt);
         const hardAt = Math.min(softAt + config.values.graceMinutes * minute, discovery.expiresAt);
         const lease: Lease = {
           id: randomUUID(), workspaceId, token, site, ...discovery,
+          expiresAt: Number.isFinite(discovery.expiresAt) ? discovery.expiresAt : Number.MAX_SAFE_INTEGER,
           softAt, hardAt, reminded: false,
           reminderAt: config.values.reminderMinutes === 0 ? null
             : Math.max(now, softAt - config.values.reminderMinutes * minute),
@@ -208,6 +227,17 @@ export class Leases {
           // Until approved, a validated session survives a crash only as a pending revoke.
           await this.commit({ ...this.state, pending: [...this.state.pending, lease] });
         });
+        if (discovery.expiresAt - now > maximumMinutes * minute + clockSkewMs) {
+          await this.endPending(lease, true);
+          const maximum = formatDuration(maximumMinutes);
+          const revoked = !this.state.pending.some(item => item.id === lease.id);
+          throw new VaultError(`The session exceeds the ${maximum} maximum. ${revoked
+            ? "Vault revoked it. Create a shorter session."
+            : "Revocation is pending. Revoke the session in Vault if it remains active."}`);
+        }
+        if (trusted?.bundle && discovery.bundle !== trusted.bundle) {
+          throw new VaultError("Vault returned a different access bundle. The session was rejected.");
+        }
         if (!current()) throw new VaultError("Approval was canceled or settings changed.");
         if (!discovery.services.length) throw new VaultError("This Vault session has no supported services ready to use.");
         const ca = await this.network.verifyProxy(site, token);
@@ -399,8 +429,8 @@ export class Leases {
     this.retry.set(id, { due: Date.now() + delay, delay });
   }
 
-  private async endPending(lease: Lease) {
-    if (this.validating.has(lease.id)) return;
+  private async endPending(lease: Lease, rejecting = false) {
+    if (!rejecting && this.validating.has(lease.id)) return;
     const now = Date.now();
     if (now < lease.expiresAt && (this.retry.get(lease.id)?.due ?? 0) > now) return;
     try {

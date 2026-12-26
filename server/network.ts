@@ -31,7 +31,7 @@ export const serviceSchema = z.object({
 });
 export type VaultService = z.output<typeof serviceSchema>;
 const discovered = z.object({
-  session: z.object({ expiresAt: z.string().nullable() }),
+  session: z.object({ expiresAt: z.string().nullable(), accessBundle: z.string().max(64).nullable().optional() }),
   services: z.array(serviceSchema).max(250),
 });
 const credentialPattern = /agv_[A-Za-z0-9_-]+/g;
@@ -135,7 +135,7 @@ export async function bindEndpoints(values: VaultSettings): Promise<Endpoints> {
   return { vault, proxy, vaultAddress, proxyAddress, pin };
 }
 
-function directAgent(address?: string): Agent {
+export function directAgent(address?: string): Agent {
   return new Agent({ connect: { ...pinnedConnect(address), rejectUnauthorized: true } });
 }
 
@@ -184,6 +184,13 @@ async function json(response: Response): Promise<unknown> {
   }
 }
 
+export async function boundedJson(response: Response): Promise<unknown> {
+  const body = await readBounded(response, responseLimit);
+  if (body.truncated) throw new VaultError("The server response is too large.");
+  try { return JSON.parse(body.text); }
+  catch { throw new VaultError("The server returned an invalid response."); }
+}
+
 async function vaultCall(site: Endpoints, token: string, operation: string, method = "GET"): Promise<unknown> {
   const dispatcher = directAgent(site.vaultAddress);
   try {
@@ -199,15 +206,17 @@ async function vaultCall(site: Endpoints, token: string, operation: string, meth
   }
 }
 
-export async function discover(site: Endpoints, token: string) {
+export async function discover(site: Endpoints, token: string):
+  Promise<{ expiresAt: number; services: VaultService[]; bundle?: string | null } | null> {
   const response = await vaultCall(site, token, "/services");
   if (response === null) return null;
   const parsed = discovered.safeParse(response);
   if (!parsed.success) throw new VaultError("Vault session discovery is unavailable on this server.");
-  const expiresAt = Date.parse(parsed.data.session.expiresAt ?? "");
-  if (!Number.isFinite(expiresAt)) throw new VaultError("Create a Vault session with a finite expiration.");
+  const expiresAt = parsed.data.session.expiresAt === null ? Infinity : Date.parse(parsed.data.session.expiresAt);
+  if (Number.isNaN(expiresAt)) throw new VaultError("The Vault session has an invalid expiration.");
   return {
     expiresAt,
+    bundle: parsed.data.session.accessBundle ?? null,
     services: parsed.data.services.filter(service => service.status === "ready" &&
       (service.type === "http" || (service.type === "mcp" && service.transport === "streamable-http"))),
   };
