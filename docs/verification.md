@@ -101,3 +101,19 @@ for its short commands. The holds wrote disposable start and finish markers.
   image viewer. The three panels show sample services, loopback addresses,
   remaining time, and empty token fields. No hover cards, machine names, local
   paths, or account details were visible. The fourth PNG is the shield icon.
+
+## Public release smoke test
+
+Installed [v0.1.0](https://github.com/Tomblarom/paseo-agent-vault/releases/tag/v0.1.0)
+(`b3b8fbd96a2caf29c6b32155939757992e2c61d5`) on a fresh isolated Paseo 0.22.4 daemon using the public Git source
+with `--ref v0.1.0`. The managed build installed the locked production
+dependencies and Paseo reported the plugin running.
+
+Against a fresh disposable Infisical instance, the plugin approved a finite
+session. A Codex GPT-5.6 Luna agent called the protected HTTP fixture and
+received the expected response. Revocation returned the workspace to
+unapproved and cleared the pending journal entry.
+
+GitHub rendered the README and served all four PNGs byte-for-byte as reviewed.
+
+Registry intake: [Agent Vault submission](https://github.com/getpaseo/plugins/issues/7474).

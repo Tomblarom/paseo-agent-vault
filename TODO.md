@@ -10,7 +10,7 @@
 - [x] Optional workspace isolation with bubblewrap
 - [x] Settings, setup guide, error states, compact layout and dark theme
 - [x] Automated tests and an end-to-end run on an isolated daemon
-- [ ] Public repository, tagged release, registry submission
+- [x] Public repository, tagged release, registry submission
 
 ## Later
 
