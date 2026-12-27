@@ -331,3 +331,44 @@ npm audit reported zero advisories.
 
 Native push notification tapping on a physical phone and Infisical Cloud
 account behavior remain unverified.
+
+## 2026-12-27 follow-up: v0.2.2 passkey timeout
+
+A fresh managed install of the public v0.2.2 tag
+(`35d2b7dfc64aaa304469bd343cbdbe10e5bfeb62`) reproduced the timeout against
+disposable Authentik 2026.11.1 and Infisical v0.167.31. The browser used
+virtual WebAuthn with required user verification and no Consent stage.
+A loopback observer recorded only poll timing, HTTP status, allowlisted
+OAuth results, and browser flow stage names. It recorded whether a
+successful response contained an ID token, without recording its value.
+
+The previous smoke harness saved the virtual authenticator credential at
+enrollment and restored that same snapshot in new browser instances. Its
+counter did not follow successful assertions. The follow-up repeated that
+restore deliberately. Chromium emitted an assertion event, but Authentik
+rejected assertion counter 2 because it had already recorded counter 4
+for the same credential. The browser stayed at the WebAuthn validation
+stage. An assertion event showed that Chromium produced a response.
+Provider acceptance was visible as a redirect after the assertion, followed
+by HTTP 200 from the token endpoint. [Authentik validation source](https://github.com/goauthentik/authentik/blob/version%2F2026.11.1/authentik/stages/authenticator_validate/challenge.py)
+
+The provider advertised 300 seconds of validity and a five-second polling
+interval for each request. Keeping one virtual authenticator alive advanced
+its counter and issued sessions on the unchanged public tag.
+
+| Attempt | Token endpoint results in order | Result |
+| --- | --- | --- |
+| First request after plugin startup | HTTP 400 `authorization_pending` at 5.056 s, HTTP 200 with an ID token at 10.113 s | The tagged plugin activated the expected Vault bundle and then revoked it. |
+| Second request in the same browser | HTTP 200 with an ID token at 5.042 s | Approved and revoked. |
+| Request left untouched, then canceled | HTTP 400 `authorization_pending` at 5.051 s | Cancellation stopped polling. |
+| Next request after cancellation | HTTP 200 with an ID token at 5.048 s | Approved and revoked after the workspace's ten-second start throttle allowed another request. |
+| Enrollment snapshot restored in a fresh virtual authenticator | All 59 polls returned HTTP 400 `authorization_pending`. First poll at 5.046 s, last at 297.389 s. | Authentik rejected the stale WebAuthn counter. The plugin expired the request at the five-minute deadline. No Vault lease was created. |
+| Next request after expiry, with the current authenticator | HTTP 200 with an ID token at 5.047 s | Approved and revoked without a plugin restart. |
+
+Poll starts for the expired request were 5.033–5.057 seconds apart.
+There were no `slow_down` responses, HTTP 429s or transport failures. The
+plugin's normal deadline expired while the provider still awaited a valid
+confirmation. Neither the polling schedule nor a consent step caused the
+timeout. The correction is to keep the virtual authenticator alive between
+approvals so it retains its incremented counter. No plugin changes were
+needed.
