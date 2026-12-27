@@ -143,7 +143,7 @@ cancellation, fixed TTL, bundle scope, and denial. All four companion tests
 passed. The isolated daemon for that run had neither a Claude nor a Codex
 login. The dated real-agent acceptance below covers those providers.
 Infisical Cloud and public-provider account tests remain unverified.
-The v0.2.0 independent security review is pending.
+The independent v0.2.0 rerun is recorded below.
 
 A fresh fixture also applied the checked-in Authentik blueprint and served
 OIDC discovery with the device and signing-key endpoints. A token-only
@@ -218,3 +218,52 @@ only the README and installed UI. The follow-up ran on a disposable Paseo
 - Retook and inspected the changed compact screenshot. Its verification
   code was consumed by the disposable approval. The image contains no
   host chrome, paths, or hover cards.
+
+## Independent 0.2.0 review rerun
+
+The review used a clean Git clone of `ea1d994`, Paseo 0.22.4 under a fresh
+daemon home, and disposable Infisical v0.167.31, proxy CLI 0.46.4 and
+Authentik 2026.11.1. No model-provider sign-in was used.
+
+- In the clean clone, typecheck, 35 plugin tests and six guard tests passed.
+  The production dependency audit reported zero advisories. The full
+  development install reported one low and five moderate advisories.
+  Paseo installed the pinned Git source using the manifest's managed build
+  and reported the reviewed revision running. The packing check included the
+  manifest, overview, icon and all three English screenshots. The optional
+  guard image built locally from its pinned Node image.
+- Live Infisical returned the named bundle and no additional services or
+  skills. Session discovery rounded the expiration down to seconds. The
+  lease tests cover that observed rounding, reject later expiration or
+  different scope, and recover rejected sessions for revocation.
+- The installed plugin required the lock before accepting token paste.
+  A valid session activated, a nine-hour session was rejected and revoked,
+  settings changes produced a visible lock mismatch, and reload preserved
+  the active lease deadline. The revoke RPC subsequently revoked the
+  remaining lease in Vault. A protected HTTPS broker call succeeded through
+  the disposable verified proxy. A separate intentionally failing optional plugin
+  did not stop the daemon or prevent terminal creation.
+- The managed plugin prepared a pending device approval against disposable
+  Authentik. Duplicate start preserved the original bundle, code and link.
+  Cancel with a different request ID left the pending request intact. Reload
+  discarded the pending flow. Scripted provider tests cover denial, expiry,
+  polling backoff, refresh-token refusal, redirects and unsafe links.
+- A separate Universal Auth guard identity against the real Vault API revoked
+  a watched nine-hour session and left a five-minute session active. A local
+  webhook received session metadata without Vault authorization and persisted
+  receipts prevented duplicate notices in a second run.
+- The publication scan covered the tracked tree and reachable Git history.
+  All ten distinct PNGs were opened and visually inspected. They show the
+  shield, sample services, example or loopback origins, and expired test
+  user-facing verification codes in two compact captures. The compact
+  listing capture predates showing grace alongside the request. No
+  device code, credential, private path or account detail was found.
+  The text scan found sample addresses and public project references.
+  The disposable daemon and service logs were scanned for known test
+  credentials, their proxy encodings and credential-shaped strings.
+  The scan found no matches.
+
+This rerun did not use a physical phone, a native notification tap, a fresh
+WebAuthn assertion, a cloud account or a real coding-agent provider. The
+previous dated runs describe their separate coverage. The strict release
+conditions and open decisions are in [Security review](security-review.md).
