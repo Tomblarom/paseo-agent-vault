@@ -10,7 +10,7 @@ and agents keep running when access changes.
    service, put it in an access bundle, and create a proxy with **Service hosts
    only**. Run the proxy using the command in Vault. Copy its SHA-256 CA
    fingerprint from **Proxies**. [Infisical quickstart](https://infisical.com/docs/documentation/platform/agent-vault/quickstart)
-2. On the Paseo host, install or update the Git plugin to v0.2.0. Git
+2. On the Paseo host, install or update the Git plugin to v0.2.1. Git
    installation requires Paseo 0.22.4 or newer, npm and Node.js 22.19 or newer.
    Allow the plugin on your device when prompted and enable Paseo agent tools
    for the providers that will use Vault.
@@ -19,14 +19,14 @@ and agents keep running when access changes.
 
    ```bash
    clear
-   paseo plugin install git:Tomblarom/paseo-agent-vault --ref v0.2.0
+   paseo plugin install git:Tomblarom/paseo-agent-vault --ref v0.2.1
    ```
 
    Update a v0.1.0 Git installation
 
    ```bash
    clear
-   paseo plugin update agent-vault --ref v0.2.0
+   paseo plugin update agent-vault --ref v0.2.1
    ```
 
    Registry installations follow the registry's approved version.

@@ -76,6 +76,7 @@ test("keeps Vault authentication away from the webhook and refuses redirects", a
   const fakeFetch = async (target, options) => {
     requests.push({ target, options });
     if (target.endsWith("/login")) return Response.json({ accessToken: "synthetic-marker", expiresIn: 100 });
+    if (target.startsWith(vault + "/api/v1/agent-vault/sessions?")) return Response.json({ sessions: [], totalCount: 0 });
     return new Response(null, { status: 204 });
   };
   const api = connections({
@@ -84,10 +85,11 @@ test("keeps Vault authentication away from the webhook and refuses redirects", a
   }, fakeFetch);
   await api.login();
   await api.login();
-  await api.list("synthetic-marker", 0).catch(() => undefined);
+  assert.deepEqual(await api.list("synthetic-marker", 0), { sessions: [], totalCount: 0 });
   await api.notify({ event: "heartbeat", text: "Healthy" });
   assert.equal(requests.length, 3);
   assert.ok(requests.every(item => item.options.redirect === "error"));
+  assert.equal(requests[1].options.headers.authorization, "Bearer synthetic-marker");
   assert.equal(requests[2].options.headers.authorization, "Bearer synthetic-webhook");
   assert.deepEqual(JSON.parse(requests[2].options.body), {
     event: "heartbeat", text: "Healthy", message: "Healthy", topic: "sessions",
@@ -133,4 +135,65 @@ test("enforces confirmed rows during a partial scan and reports failure", async 
     async notify() { assert.fail("This session already has a receipt"); },
   }, new Set([first])), /page unavailable/);
   assert.deepEqual(revoked, [first]);
+});
+
+test("the running guard revokes and delivers before its success heartbeat", { timeout: 5000 }, async () => {
+  const { spawn } = await import("node:child_process");
+  const { once } = await import("node:events");
+  const { createServer } = await import("node:http");
+  const { fileURLToPath } = await import("node:url");
+  const directory = await mkdtemp(join(tmpdir(), "guard-process-test."));
+  const calls = [];
+  let exit;
+  let child;
+  let done;
+  let timeout;
+  const heartbeat = new Promise((resolve, reject) => {
+    done = resolve;
+    timeout = setTimeout(() => reject(new Error("Guard did not send a heartbeat")), 3000);
+  });
+  const sessionId = known(21);
+  const server = createServer(async (req, res) => {
+    if (req.url === "/api/v1/auth/universal-auth/login") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ accessToken: "synthetic-marker", expiresIn: 100 }));
+    } else if (req.url.startsWith("/api/v1/agent-vault/sessions?")) {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ sessions: [row(sessionId, null)], totalCount: 1 }));
+    } else if (req.url === `/api/v1/agent-vault/sessions/${sessionId}/revoke`) {
+      calls.push("revoke");
+      res.writeHead(204).end();
+    } else if (req.url === "/webhook") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const { event } = JSON.parse(body);
+      calls.push(event);
+      res.writeHead(204).end();
+      if (event === "heartbeat") done();
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  try {
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    child = spawn(process.execPath, [fileURLToPath(new URL("./guard.mjs", import.meta.url))], {
+      env: {
+        VAULT_URL: origin, VAULT_PROJECT_ID: projectId, WATCHED_IDENTITY_ID: identityId,
+        VAULT_CLIENT_ID: "test-client", VAULT_CLIENT_SECRET: "synthetic-secret",
+        WEBHOOK_URL: origin + "/webhook", STATE_DIRECTORY: directory,
+      },
+      stdio: "ignore",
+    });
+    exit = once(child, "exit");
+    await Promise.race([heartbeat, exit.then(() => assert.fail("Guard exited before heartbeat"))]);
+    assert.deepEqual(calls, ["revoke", "session", "heartbeat"]);
+  } finally {
+    clearTimeout(timeout);
+    child?.kill();
+    await exit;
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  }
 });

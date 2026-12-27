@@ -267,3 +267,32 @@ This rerun did not use a physical phone, a native notification tap, a fresh
 WebAuthn assertion, a cloud account or a real coding-agent provider. The
 previous dated runs describe their separate coverage. The strict release
 conditions and open decisions are in [Security review](security-review.md).
+
+## 2026-12-27 public release smoke and guard correction
+
+The public v0.2.0 tag points to `6ba5ff4`. On a fresh Paseo 0.22.4 daemon,
+the managed Git installation ran the pinned npm preparation command and
+installed the runtime dependencies. A pasted five-minute session let a
+real Codex agent call the authenticated HTTPS fixture. Vault confirmed
+revocation. The panel also approved the named bundle through a virtual
+passkey against disposable Authentik and the unlicensed Vault. GitHub
+rendered the tagged README, and the four public image files matched the
+reviewed assets.
+
+The v0.2.0 guard container built from the public tag and emitted a heartbeat
+but skipped session scans when it could open the receipt store. All six
+prior guard tests exercised configuration, HTTP calls, receipt storage, or
+`poll()` directly. The independent live guard check exercised the polling
+function as well. Those checks verified their callees and left the normal
+container startup loop uncovered.
+
+Before tagging the correction, the new child-process test failed on the
+v0.2.0 guard because a heartbeat arrived before any revoke or session
+notification. It passed on the fixed source. The transport unit test now
+requires a successful list response and checks which authorization reaches
+each endpoint. A container built from the fixed source against disposable
+Infisical v0.167.31 revoked an eight-hour session, kept a five-minute
+session active, and reported each new session once across repeated scans.
+With an unreadable receipt volume it still revoked an eight-hour session
+and withheld alerts and the heartbeat. A separate rejected live session
+list request also produced no success heartbeat.

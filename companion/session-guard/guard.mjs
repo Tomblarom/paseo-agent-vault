@@ -275,6 +275,7 @@ async function run() {
         await poll(config, api, { has: () => true });
         throw error;
       }
+      await poll(config, api, recorded);
       if (Date.now() - lastHeartbeat >= config.heartbeatMs) {
         await api.notify({ event: "heartbeat", text: "Agent Vault session guard check completed." });
         lastHeartbeat = Date.now();

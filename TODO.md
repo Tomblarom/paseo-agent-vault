@@ -1,6 +1,6 @@
 # Roadmap
 
-## Now: 0.2.0, approve with a passkey
+## v0.2.0 and v0.2.1: approve with a passkey
 
 Maintainer request of 2026-12-26: pasting a session token is too cumbersome and unsafe for daily use. Target: tap the notification, approve, confirm the passkey. At most three actions on a phone, no token, no copying, no lifetime choice. Pasting stays as a collapsed fallback.
 
@@ -15,7 +15,9 @@ The [interface audit](docs/interface-audit.md) includes draft upstream proposals
 - [x] Verify wrong user, denial and expiry in controlled tests, and duplicate start and mid-flow reload on the disposable daemon.
 - [x] Run the real Claude and Codex agent acceptance for access refusal, bundle requests, passkey approval, grace, revoke, and re-approval.
 - [x] Record independent review findings and fixes in [Security review](docs/security-review.md).
-- [ ] Verify native phone notification and passkey prompt, and resolve the remaining release decisions.
+- [x] Record the trust limits accepted for release.
+- [x] Correct session-guard scanning and verify the actual process and container.
+- [ ] Verify native phone notifications and passkey prompts on a physical phone.
 - [x] Audit the plugin's Paseo and Infisical interfaces against public documentation. Record the compatibility baseline and draft upstream proposals.
 - [x] A fresh operator completed both self-hosted approval paths using only the README and UI. Cloud setup is documented and account tests remain unverified.
 - [x] Verify Keycloak as a second device-flow provider and document the public Microsoft Entra option and its untested limits.
