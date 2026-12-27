@@ -140,9 +140,9 @@ verified proxy CA.
 
 TypeScript and 22 plugin tests passed, including upgrade recovery,
 cancellation, fixed TTL, bundle scope, and denial. All four companion tests
-passed. The isolated daemon had neither a Claude nor a Codex login, so the
-real-provider work, expiry, revoke and re-approval sequence was not repeated
-for v0.2.0. Infisical Cloud and public-provider account tests remain unverified.
+passed. The isolated daemon for that run had neither a Claude nor a Codex
+login. The dated real-agent acceptance below covers those providers.
+Infisical Cloud and public-provider account tests remain unverified.
 The v0.2.0 independent security review is pending.
 
 A fresh fixture also applied the checked-in Authentik blueprint and served
@@ -152,3 +152,39 @@ the installed settings UI. The daemon refused a five-minute session without
 `approval.json`. With matching owner-only pins and no OIDC fields, the
 same session activated the expected bundle and was then revoked. Neither
 approval RPC result contained the submitted token.
+
+
+## 2026-12-27 real-agent acceptance
+
+Tested commit `9ccb902` on Paseo 0.22.4, unlicensed Infisical v0.167.31,
+Infisical Proxy CLI 0.46.4 and Authentik 2026.11.1. All services and agent
+homes were disposable. Only the providers' native sign-in files were
+copied into the fixture. The first Claude sign-in stopped refreshing after
+the previous run paused. A fresh copy of the current sign-in file and a
+new Haiku session resolved it before the acceptance sequence. No usage
+limit was observed in the completed run.
+
+- Claude Haiku 4.5 and Codex GPT-5.6 Luna each called the real Agent Vault
+  HTTP tool and received a refusal before approval.
+- The installed settings UI showed the saved values and created the
+  owner-only lock with one confirmation. Changing the Vault address
+  produced a visible mismatch. A repeat lock RPC and an attempted unlock
+  RPC left the file unchanged. Restoring the original setting restored the
+  locked status.
+- Haiku requested the read bundle with a reason. The phone-sized web
+  panel showed the bundle and identified the reason as agent-provided.
+  Opening approval from the panel and confirming with the virtual passkey
+  produced an active session for the displayed bundle in Vault.
+- Both agents were still working when the one-minute approval window
+  entered its two-minute grace period. Their commands completed and both
+  protected HTTPS calls succeeded in those turns. Access withdrew after
+  the turns finished.
+- Codex requested the manage bundle with a reason. The panel and the issued
+  Vault session showed that bundle. Revoking in the panel while both agents
+  were working let both commands finish and caused both protected calls to
+  be refused.
+- Haiku requested a new read session. A fresh passkey confirmation restored
+  protected calls for both of the same agent sessions without restart or
+  plugin reload. Native mobile push and the native passkey prompt were
+  outside this browser-based run.
+- TypeScript, all 23 plugin tests and all four companion tests passed.

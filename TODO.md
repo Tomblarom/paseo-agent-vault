@@ -13,7 +13,8 @@ The [interface audit](docs/interface-audit.md) includes draft upstream proposals
 - [x] Add issuer, client ID, Vault project, identity and bundle settings with a connection test.
 - [x] Localize panel and settings labels in German and English.
 - [x] Verify wrong user, denial and expiry in controlled tests, and duplicate start and mid-flow reload on the disposable daemon.
-- [ ] Verify on a phone with a native notification and passkey prompt, run real Claude and Codex agents, and complete independent security review before release.
+- [x] Run the real Claude and Codex agent acceptance for access refusal, bundle requests, passkey approval, grace, revoke, and re-approval.
+- [ ] Verify on a phone with a native notification and passkey prompt, and complete independent security review before release.
 - [x] Audit the plugin's Paseo and Infisical interfaces against public documentation. Record the compatibility baseline and draft upstream proposals.
 - [ ] Guide a first-time operator through an empty Paseo daemon and Vault using only the README and UI. Cover self-hosted and Cloud setup, and label untested plan or deployment behavior.
 - [x] Verify Keycloak as a second device-flow provider and document the public Microsoft Entra option and its untested limits.
