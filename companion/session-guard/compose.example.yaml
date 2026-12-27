@@ -1,7 +1,7 @@
 services:
   session-guard:
     build:
-      context: https://github.com/Tomblarom/paseo-agent-vault.git#v0.2.1:companion/session-guard
+      context: https://github.com/Tomblarom/paseo-agent-vault.git#v0.2.2:companion/session-guard
     environment:
       VAULT_URL: ${VAULT_URL:?Set your Infisical origin}
       VAULT_PROJECT_ID: ${VAULT_PROJECT_ID:?Set the Agent Vault project UUID}
