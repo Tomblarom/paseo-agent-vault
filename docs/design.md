@@ -27,7 +27,7 @@ See the [feasibility findings](passkey-feasibility.md) and [administrator setup]
   could lock other values. Review the saved values before confirming, and
   pre-provision the file where control of initial setup matters.
   Require HTTPS for the passkey flow outside a loopback fixture. Validate discovery's exact issuer and the destinations of every
-  credential-bearing request, and reject redirects on those requests. Keep
+  credential-bearing request, and reject redirects on those requests. All provider origins must use the issuer's scheme. Keep
   issuer-discovered endpoints on a pinned origin or explicitly pin additional
   trusted origins during provisioning. Require Vault and proxy pins for
   new pasted sessions even when passkey approval is disabled. This controls
@@ -36,7 +36,10 @@ See the [feasibility findings](passkey-feasibility.md) and [administrator setup]
 - Accept only a bundle from the pinned allowlist and an optional bounded reason
   marked as agent-provided. Capture the workspace, bundle, duration and pinned
   destinations once. A second request returns the current pending state
-  without replacing it. Keep device codes and polling state in memory until a
+  without replacing it. Limit new starts to one per workspace per ten seconds
+  and twenty per minute per plugin process. Limit request notifications to
+  one per workspace and twenty per minute. Reload resets the in-memory
+  limits. Keep device codes and polling state in memory until a
   short absolute deadline. Observe the provider's polling interval and
   `slow_down`, and stop on denial, expiry, cancellation, reload or shutdown.
   Restart drops the pending flow and starts with no device credential. After
@@ -163,7 +166,7 @@ revocation, so locally cancel requests and close pooled connections independentl
 
 Required host settings are the Vault URL and proxy address. Optional settings include a CA
 fingerprint pin, explicit public HTTP opt-in, a 5-hour approval window, a 2-hour grace period and a
-15-minute reminder. Grace can run up to the Vault session expiration. Show workspace status, soft/hard
+15-minute reminder. New grace periods are capped at two hours and never extend past Vault expiry. Show workspace status, soft/hard
 cutoffs and Vault expiry, and offer masked Paste, Approve, Replace and Revoke. Display pending
 revocation and degraded state without exposing payloads. Use native components, theme tokens and
 compact single-column layout. Only take token material from documented literal forms, never execute

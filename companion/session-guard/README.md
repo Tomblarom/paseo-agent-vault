@@ -43,7 +43,7 @@ APIs to enforce the policy without relying on audit export.
 | `VAULT_URL` | Infisical HTTPS origin, without an API path |
 | `VAULT_PROJECT_ID`, `WATCHED_IDENTITY_ID` | Project and watched machine identity UUIDs |
 | `VAULT_CLIENT_ID`, `VAULT_CLIENT_SECRET` | Guard identity's Universal Auth credentials |
-| `MAX_LIFETIME_SECONDS` | Maximum original lifetime. Defaults to 28,800 seconds (8 hours) |
+| `MAX_LIFETIME_SECONDS` | Maximum original lifetime. Defaults to 25,200 seconds (7 hours) |
 | `POLL_SECONDS`, `HEARTBEAT_SECONDS` | Defaults to 30 and 3,600 seconds |
 | `WEBHOOK_URL`, `WEBHOOK_BEARER` | JSON POST destination and optional bearer authorization |
 | `WEBHOOK_TOPIC` | Optional topic for receivers such as ntfy |
@@ -66,8 +66,14 @@ the Vault credential, session tokens or creator-provided labels.
 
 A successful delivery is recorded on the volume. A crash or timeout after
 the receiver accepts a request but before its receipt is saved can deliver it
-again. Receivers that need exact deduplication can use `sessionId`. A deleted
-or otherwise invisible session can be missed. The guard checks after issuance,
+again. Receivers that need exact deduplication can use `sessionId`. A deleted or otherwise invisible session can be missed. Offset pagination
+can shift during new issuance or deletion. The guard checks original duration
+using two Vault timestamps, so clock skew between the guard and Vault does
+not extend its threshold. An unreadable receipt volume suppresses notices
+and success heartbeats while known violations are still enforced. The guard checks after issuance,
 and a proxy can take another poll interval to apply revocation. Keep the
-receipt volume and monitor missed heartbeats. Cloud URLs follow Infisical's
+receipt volume and alert on missed heartbeats at the receiver. A healthy
+process may still be unable to reach Vault or deliver webhooks. Only the
+administrator supplies the exact Vault and webhook URLs. Restrict container
+egress to those services for network-level enforcement. Cloud URLs follow Infisical's
 API documentation. The live Phase 1 API checks used self-hosted Infisical.

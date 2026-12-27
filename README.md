@@ -52,7 +52,9 @@ The default window is 5 hours, with up to 2 hours of grace for work already
 running. The default maximum for new sessions is 7 hours. The plugin rejects
 and requests revocation of pasted sessions with more time left than the
 limit. Vault's session discovery API reports the expiry, so the paste check
-uses the remaining time. You can renew with another approval.
+uses the remaining time. Create tokens with an original lifetime at or below
+the limit in Vault. You can renew with another approval. New approvals allow
+at most two hours of configured grace.
 
 ## Security and deployment limits
 
@@ -78,6 +80,9 @@ Upgrading from v0.1.0 preserves active leases. Select **Lock these settings**
 once before the next approval, including token paste. Processes under the
 daemon's OS user can read or change private plugin files. Optional
 Bubblewrap masks that directory for new child processes when it can start.
+Give agents restricted permissions independent of the plugin if they can
+manage plugins or run commands as the daemon user. Keep this plugin optional
+in Paseo. Use HTTPS or an encrypted tunnel for every credential-bearing hop.
 Tool results can appear in agent history and reach the model provider.
 
 Paseo 0.22.4 uses the plugin subprocess's inherited `PASEO_HOME` because

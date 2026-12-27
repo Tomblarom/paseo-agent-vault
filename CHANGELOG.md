@@ -7,6 +7,8 @@
 - Reject and revoke newly submitted sessions with more time left than the configured maximum. Preserve existing lease deadlines during upgrades.
 - Lock connection settings once in Paseo before starting new approvals, including token paste. Administrators can pre-provision the lock on the host.
 - Add connection checks, English and German approval labels, and an optional standalone Agent Vault session guard.
+- Bound repeated device starts and notifications, tie cancellation to the displayed request, and enforce a two-hour grace ceiling for new approvals.
+- Verify minted session metadata against discovery and retain rejected credentials for revocation retries.
 
 ## 0.1.0
 

@@ -117,8 +117,8 @@ export function LeasePanel({ workspaceId, host, theme, layout, params, revision 
     setMessage("");
     void (operation === "start" ? start({ workspaceId,
       bundle: device?.choices.includes(selectedBundle ?? "") ? selectedBundle : undefined })
-      : cancel({ workspaceId })).then(result => {
-      if (result.message) setMessage(result.message);
+      : device?.requestId ? cancel({ workspaceId, requestId: device.requestId }) : Promise.resolve(device)).then(result => {
+      if (result?.message) setMessage(result.message);
       return approval.refetch();
     }).catch(() => setMessage(t("actionFailed")));
   };
@@ -131,7 +131,10 @@ export function LeasePanel({ workspaceId, host, theme, layout, params, revision 
         state?.phase !== "unapproved" || device?.status !== "idle" || device.bundle) return;
     prepared.current = key;
     setAutoStarting(true);
-    void start({ workspaceId, ifIdle: true }).then(() => approval.refetch())
+    void start({ workspaceId, ifIdle: true }).then(result => {
+      if (result.message) setMessage(result.message);
+      return approval.refetch();
+    })
       .catch(() => setMessage(t("actionFailed"))).finally(() => setAutoStarting(false));
   }, [host.id, workspaceId, params.notification, lockState, state?.phase, device?.status, device?.bundle, showPaste, start, approval, t]);
 
@@ -152,6 +155,11 @@ export function LeasePanel({ workspaceId, host, theme, layout, params, revision 
           {state.bundle && <Text style={{ color }}>{t("bundle", { bundle: state.bundle })}</Text>}
           {state.softAt !== null && <Text style={{ color, fontSize: 22 }}>{t("remaining", { time: remaining(state.softAt) })}</Text>}
           {state.hardAt !== null && <Text style={{ color }}>{t("cutoff", { time: remaining(state.hardAt) })}</Text>}
+          {state.expiresAt !== null && state.hardAt !== null && state.expiresAt > state.hardAt &&
+            <Text style={{ color }}>{t("longerVaultLease", { time: new Date(state.expiresAt).toLocaleString() })}</Text>}
+          {state.leaseOrigin && state.leaseProxy &&
+            (state.leaseOrigin !== state.vaultOrigin || state.leaseProxy !== state.proxyOrigin) &&
+            <Text style={{ color }}>{t("destination", { vault: state.leaseOrigin, proxy: state.leaseProxy })}</Text>}
           {state.phase === "paused" && <Text style={{ color }}>{t("pausedDetail")}</Text>}
           {state.services.length > 0 && <Text style={{ color }}>{state.services.join(" · ")}</Text>}
           {state.pending > 0 && <Text style={{ color }}>{t("pendingRevoke", { count: state.pending })}</Text>}
@@ -168,17 +176,20 @@ export function LeasePanel({ workspaceId, host, theme, layout, params, revision 
           {device.bundle && <Text style={{ color, fontSize: 18, fontWeight: "700" }}>
             {t("bundle", { bundle: device.bundle })}
           </Text>}
-          {device.approvalMinutes !== null && <Text style={{ color }}>
-            {t("duration", { time: formatDuration(device.approvalMinutes) })}
+          {device.approvalMinutes !== null && device.graceMinutes !== null && <Text style={{ color }}>
+            {t("lockTime", { window: formatDuration(device.approvalMinutes), grace: formatDuration(device.graceMinutes) })}
           </Text>}
           {device.reason && <Text style={{ color }}>{t("reason", { reason: device.reason })}</Text>}
           {(device.status === "starting" || autoStarting && device.status === "idle") && <Text style={{ color }}>{t("opening")}</Text>}
           {device.status === "checking" && <Text style={{ color }}>{t("minting")}</Text>}
           {staleNotice && <Text accessibilityRole="alert" style={{ color }}>{t("staleNotice")}</Text>}
-          {device.status === "ready" && device.verificationUrl && !staleNotice && <>
+          {device.status === "ready" && device.verificationUrl && device.expiresAt !== null &&
+            device.expiresAt > Date.now() && !staleNotice && !approval.isError && lockState === "locked" && <>
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
               <Text selectable style={{ color, fontSize: 32, fontWeight: "700" }}>{device.code}</Text>
-              {button(t("passkey"), () => open(device.verificationUrl!))}
+              {button(t("passkey"), () => {
+                if (Date.now() < device.expiresAt!) open(device.verificationUrl!);
+              })}
             </View>
             <Text style={{ color }}>{t("compare")}</Text>
             {!device.codePrefilled && <Text style={{ color }}>{t("enterCode")}</Text>}

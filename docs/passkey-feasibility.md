@@ -168,7 +168,7 @@ by session ID. Even with successful polling, a session can be used before
 detection and during the proxy's revocation propagation delay. This option
 holds a standing Admin capability on the watchdog host. Agent Vault grants
 that identity permission to mint sessions as well as read and revoke them.
-No monitor was built. [List API][session-list] · [Revoke API][session-revoke] · [Proxy revocation timing][revoke-timing]
+The first feasibility run did not build a monitor. The optional [session guard](../companion/session-guard/README.md) implements this approach. [List API][session-list] · [Revoke API][session-revoke] · [Proxy revocation timing][revoke-timing]
 
 Any correlation with plugin-created IDs depends on the integrity of the
 plugin's ID feed. A caller that controls both the daemon and outbound

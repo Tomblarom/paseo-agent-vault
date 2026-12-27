@@ -74,6 +74,7 @@ const deviceView = z.object({
   bundle: z.string().nullable(),
   requestId: z.string().nullable().default(null),
   approvalMinutes: z.number().nullable(),
+  graceMinutes: z.number().nullable(),
   reason: z.string().nullable(),
   expiresAt: z.number().nullable(),
   code: z.string().nullable(),
@@ -85,7 +86,8 @@ const deviceView = z.object({
 export type DeviceView = z.output<typeof deviceView>;
 export const getDevice = defineRpc({ name: "device.status", input: workspace, output: deviceView });
 export const startDevice = defineRpc({ name: "device.start", input: workspace.extend({ bundle: bundleName.optional(), ifIdle: z.boolean().optional() }), output: deviceView });
-export const cancelDevice = defineRpc({ name: "device.cancel", input: workspace, output: deviceView });
+export const cancelDevice = defineRpc({ name: "device.cancel",
+  input: workspace.extend({ requestId: z.uuid() }), output: deviceView });
 export const testConnection = defineRpc({
   name: "vault.test-connection", input: z.object({}),
   output: z.array(z.object({ step: z.string(), ok: z.boolean(), message: z.string(), checked: z.boolean().default(true) })),

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, stat, symlink, unlink } from "node:fs/promises";
+import { link, mkdtemp, rm, stat, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Journal } from "../server/journal";
@@ -57,5 +57,22 @@ test("only one broker can own a journal at a time", async () => {
     } finally { await release(); }
     const releaseDuplicate = await duplicate.claim();
     await releaseDuplicate();
+  } finally { await rm(home, { recursive: true }); }
+});
+
+test("approval pins are exclusively published, including during concurrent lock attempts", async () => {
+  const home = await mkdtemp(join(tmpdir(), "vault-pins-"));
+  try {
+    const journal = await Journal.open(home);
+    assert.equal(await journal.createApprovalPins({ issuer: "outdated" }, () => false), false);
+    assert.equal(await journal.loadApprovalPins(), undefined);
+    const candidates = [{ issuer: "first" }, { issuer: "second" }];
+    const written = await Promise.all(candidates.map(pins => journal.createApprovalPins(pins)));
+    assert.equal(written.filter(Boolean).length, 1);
+    const expected = candidates[written.indexOf(true)];
+    assert.deepEqual(await journal.loadApprovalPins(), expected);
+    await link(join(journal.directory, "approval.json"), join(journal.directory, ".interrupted-publication"));
+    assert.deepEqual(await journal.loadApprovalPins(), expected);
+    assert.equal(await journal.createApprovalPins({ issuer: "third" }), false);
   } finally { await rm(home, { recursive: true }); }
 });

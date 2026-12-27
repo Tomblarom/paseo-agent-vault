@@ -22,13 +22,14 @@ async function fixture(t: TestContext) {
   const values = settings.schema.parse({ vaultUrl: "https://vault.example.com", proxyAddress: "127.0.0.1:17323" });
   let expiresAt = Date.now() + 7 * 60 * minute;
   let offline = false;
+  let bundle: string | undefined;
   let proxyCheck = async () => "sample-ca";
   const revoked = new Set<string>();
   const network = {
     async bindEndpoints() { return { vault: values.vaultUrl, proxy: "http://" + values.proxyAddress }; },
     async discover(_site: unknown, token: string) {
       if (offline) throw new Error(token);
-      return revoked.has(token) ? null : { expiresAt, services: [sampleService] };
+      return revoked.has(token) ? null : { expiresAt, services: [sampleService], bundle };
     },
     verifyProxy() { return proxyCheck(); },
     async selfRevoke(_site: unknown, token: string) {
@@ -56,6 +57,7 @@ async function fixture(t: TestContext) {
     await rm(directory, { recursive: true, force: true });
   });
   return { start, directory, notices, revoked, offline: (value: boolean) => { offline = value; },
+    setBundle: (value: string) => { bundle = value; },
     setExpiration: (value: number) => { expiresAt = value; },
     setProxyCheck: (value: typeof proxyCheck) => { proxyCheck = value; } };
 }
@@ -201,7 +203,7 @@ test("renewal requires a new token and replacement closes the prior generation",
 test("refuses and revokes over-long and unlimited pasted sessions", async t => {
   const fixtureState = await fixture(t);
   const leases = await fixtureState.start();
-  for (const expiry of [Date.now() + 7 * 60 * minute + 6000, Infinity]) {
+  for (const expiry of [Date.now() + 7 * 60 * minute + 1, Infinity]) {
     const token = session();
     fixtureState.setExpiration(expiry);
     const result = await leases.approve("workspace", "sample", token);
@@ -233,4 +235,40 @@ test("preserves v0.1.0 leases admitted with a longer Vault lifetime", async t =>
   assert.equal(leases.view("workspace").hardAt, hardAt);
   assert.equal(leases.view("workspace").expiresAt, expiresAt);
   assert.equal(fixtureState.revoked.has(token), false);
+});
+
+test("allows discovery precision loss without accepting an extended or different receipt", async t => {
+  const f = await fixture(t);
+  const leases = await f.start();
+  const expiresAt = Date.now() + 10 * minute;
+  const site = { vault: "https://vault.example.com", proxy: "http://127.0.0.1:17323" };
+  f.setExpiration(expiresAt);
+  f.setBundle("read");
+  assert.equal((await leases.approve("workspace", "sample", session(), {
+    site, bundle: "read", issuedExpiry: expiresAt + 286,
+  })).ok, true);
+  assert.equal(leases.view("workspace").expiresAt, expiresAt);
+  for (const [bundle, issuedExpiry] of [["manage", expiresAt], ["read", expiresAt - 1]] as const) {
+    const result = await leases.approve("workspace", "sample", session(), { site, bundle, issuedExpiry });
+    assert.equal(result.ok, false);
+    assert.equal(leases.view("workspace").bundle, "read");
+  }
+});
+
+test("recovers a rejected minted session solely to retry revocation", async t => {
+  const f = await fixture(t);
+  const first = await f.start();
+  const token = session();
+  f.offline(true);
+  await first.discardIssued("workspace", {
+    vault: "https://vault.example.com", proxy: "http://127.0.0.1:17323",
+  }, token, Infinity);
+  assert.equal(first.view("workspace").pending, 1);
+  await first.close();
+  const second = await f.start();
+  f.offline(false);
+  await second.refresh();
+  assert.throws(() => second.getAccess("workspace"));
+  assert.equal(second.view("workspace").pending, 0);
+  assert.ok(f.revoked.has(token));
 });

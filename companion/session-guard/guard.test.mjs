@@ -94,13 +94,43 @@ test("keeps Vault authentication away from the webhook and refuses redirects", a
   });
 });
 
-test("defaults to eight hours and rejects insecure remote URLs and ambiguous credentials", async () => {
+test("defaults to seven hours and rejects insecure remote URLs and ambiguous credentials", async () => {
   const env = {
     VAULT_URL: vault, VAULT_PROJECT_ID: projectId, WATCHED_IDENTITY_ID: identityId,
     VAULT_CLIENT_ID: "test-client", VAULT_CLIENT_SECRET: "synthetic-secret",
     WEBHOOK_URL: "https://notify.example.com",
   };
-  assert.equal((await configuration(env)).maxMs, 8 * 60 * 60 * 1000);
+  assert.equal((await configuration(env)).maxMs, 7 * 60 * 60 * 1000);
   await assert.rejects(configuration({ ...env, VAULT_URL: "http://vault.example.com" }), /HTTPS/);
   await assert.rejects(configuration({ ...env, VAULT_CLIENT_SECRET_FILE: "/unused" }), /only one source/);
+});
+
+test("revokes all confirmed violations before webhook delivery", async () => {
+  const calls = [];
+  const first = known(11), last = known(12);
+  await assert.rejects(poll(config, {
+    async login() { return "synthetic-marker"; },
+    async list() { return { sessions: [row(first, null), row(last, 480_001)], totalCount: 2 }; },
+    async revoke(_token, id) { calls.push(id); },
+    async notify(event) {
+      calls.push("notify:" + event.sessionId);
+      throw new Error("offline");
+    },
+  }, new Set()), /offline/);
+  assert.deepEqual(calls, [first, last, "notify:" + first, "notify:" + last]);
+});
+
+test("enforces confirmed rows during a partial scan and reports failure", async () => {
+  const revoked = [];
+  const first = known(11);
+  await assert.rejects(poll(config, {
+    async login() { return "synthetic-marker"; },
+    async list(_token, offset) {
+      if (offset > 0) throw new Error("page unavailable");
+      return { sessions: [row(first, null), row(known(12), null, otherId)], totalCount: 3 };
+    },
+    async revoke(_token, id) { revoked.push(id); },
+    async notify() { assert.fail("This session already has a receipt"); },
+  }, new Set([first])), /page unavailable/);
+  assert.deepEqual(revoked, [first]);
 });

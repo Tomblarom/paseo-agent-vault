@@ -52,7 +52,7 @@ export default function activate(server: PluginServerContext) {
       if (requestApproval || bundle) {
         const workspace = await paseo.workspaces.ref(agent.workspaceId).refresh().catch(() => undefined);
         if (!workspace || workspace.archivingAt) return refusal("This workspace is unavailable.");
-        const device = await devices.start(agent.workspaceId, workspace.name, bundle, reason, true);
+        const device = await devices.start(agent.workspaceId, bundle, reason, true);
         if (device.status === "disabled") leases.request(agent.workspaceId);
         else if (device.message) return refusal(device.message);
         return refusal("Agent Vault approval is needed. A notice was requested.");
@@ -195,9 +195,9 @@ export default function activate(server: PluginServerContext) {
   server.handle(startDevice, async ({ workspaceId, bundle, ifIdle }, { paseo }) => {
     leases.setPaseo(paseo);
     const workspace = await paseo.workspaces.ref(workspaceId).refresh().catch(() => undefined);
-    return workspace && !workspace.archivingAt ? devices.start(workspaceId, workspace.name, bundle, undefined, false, ifIdle) : devices.cancel(workspaceId);
+    return workspace && !workspace.archivingAt ? devices.start(workspaceId, bundle, undefined, false, ifIdle) : devices.view(workspaceId);
   });
-  server.handle(cancelDevice, ({ workspaceId }) => devices.cancel(workspaceId));
+  server.handle(cancelDevice, ({ workspaceId, requestId }) => devices.cancel(workspaceId, requestId));
   server.handle(testConnection, () => devices.test());
   server.handle(getLock, () => devices.lockStatus());
   server.handle(createLock, ({ revision }) => devices.lock(revision));

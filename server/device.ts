@@ -6,13 +6,15 @@ import { z } from "zod";
 import { bundleName, minute, settings, type DeviceView, type LockView, type VaultSettings } from "../shared/contracts";
 import type { Leases } from "./leases";
 import {
-  bindEndpoints, boundedJson, directAgent, parsePaste, pinPlainHttp, publicOrigin, redact, selfRevoke, VaultError,
+  bindEndpoints, boundedJson, directAgent, pinPlainHttp, publicOrigin, redact, VaultError,
   type Endpoints,
 } from "./network";
 
 const grant = "urn:ietf:params:oauth:grant-type:device_code";
 const cap = 300;
 const requestTimeoutMs = 12_000;
+const startInterval = 10_000;
+const startsPerMinute = 20;
 const identityLogin = "/api/v1/auth/oidc-auth/login";
 const createSession = "/api/v1/agent-vault/sessions";
 const revokeIdentity = "/api/v1/auth/token/revoke";
@@ -28,7 +30,7 @@ const pinsSchema = z.strictObject({
   caFingerprint: z.string().max(128).default(""),
   allowPublicPlainHttp: z.boolean().default(false),
   approvalMinutes: z.number().int().min(1).max(52_596_000),
-  graceMinutes: z.number().int().min(0).max(52_596_000),
+  graceMinutes: z.number().int().min(0).max(120),
   endpointOrigins: z.array(z.string().max(512)).max(8).default([]),
 });
 type Pins = z.output<typeof pinsSchema>;
@@ -70,6 +72,7 @@ function enabled(values: VaultSettings) {
 
 function pinsFor(values: VaultSettings): Pins {
   const pins = normalized(values);
+  if (pins.graceMinutes > 120) throw new VaultError("Set the grace period to at most 120 minutes.");
   if (!pins.vaultUrl) throw new VaultError("Enter a valid Vault URL and save it first.");
   if (!pins.proxyAddress) throw new VaultError("Enter a valid proxy address and save it first.");
   if (pins.caFingerprint && !/^[a-f0-9]{64}$/.test(pins.caFingerprint)) throw new VaultError("Enter a SHA-256 CA fingerprint.");
@@ -96,7 +99,9 @@ async function exchange(
   init: { body?: URLSearchParams | string; authorization?: string; address?: string; signal?: AbortSignal } = {},
   parse = true,
 ) {
-  const dispatcher = directAgent(init.address);
+  const destination = new URL(url);
+  const dispatcher = directAgent(destination.protocol === "http:" && destination.hostname === "localhost"
+    ? "127.0.0.1" : init.address);
   try {
     const timeout = AbortSignal.timeout(requestTimeoutMs);
     const reply = await fetch(url, {
@@ -111,7 +116,10 @@ async function exchange(
       await reply.body?.cancel().catch(() => undefined);
       return { status: reply.status, ok: reply.ok, data: undefined };
     }
-    const data = await boundedJson(reply).catch(() => null);
+    const data = await boundedJson(reply).catch(error => {
+      if (timeout.aborted || init.signal?.aborted) throw error;
+      return null;
+    });
     return { status: reply.status, ok: reply.ok, data };
   } catch {
     if (init.signal?.aborted) throw init.signal.reason;
@@ -125,6 +133,7 @@ async function discovery(pins: Pins, signal?: AbortSignal): Promise<Discovery> {
   const origins = new Set([issuer.origin, ...pins.endpointOrigins.map(value => {
     const url = secureUrl(value);
     if (url.pathname !== "/" || url.search) throw new VaultError("Enter trusted origins without a path or query.");
+    if (url.protocol !== issuer.protocol) throw new VaultError("Provider endpoints must use the issuer's transport scheme.");
     return url.origin;
   })]);
   const result = await exchange(pins.issuer.replace(/\/$/, "") + "/.well-known/openid-configuration",
@@ -163,10 +172,12 @@ function checkJwt(token: string, pins: Pins) {
   catch { throw new VaultError("The provider did not issue a valid ID token."); }
   const claims = z.object({
     iss: z.string(), aud: z.union([z.string(), z.array(z.string())]),
-    sub: z.string().min(1), iat: z.number().int(), exp: z.number().int(),
+    azp: z.string().optional(), sub: z.string().min(1), iat: z.number().int(), exp: z.number().int(),
   }).safeParse(payload);
   const now = Math.floor(Date.now() / 1000);
-  if (!claims.success || claims.data.iss !== pins.issuer || ![claims.data.aud].flat().includes(pins.clientId) ||
+  const audience = claims.success ? [claims.data.aud].flat() : [];
+  if (!claims.success || claims.data.iss !== pins.issuer || !audience.includes(pins.clientId) ||
+      ((claims.data.azp !== undefined || audience.length > 1) && claims.data.azp !== pins.clientId) ||
       claims.data.iat > now + 5 || claims.data.exp <= now ||
       claims.data.exp - claims.data.iat > cap || claims.data.exp <= claims.data.iat) {
     throw new VaultError("Set the provider to issue an ID token for this client with a lifetime of at most 5 minutes.");
@@ -174,7 +185,7 @@ function checkJwt(token: string, pins: Pins) {
 }
 
 const empty = (status: DeviceView["status"], message: string | null = null): DeviceView => ({
-  status, bundle: null, requestId: null, approvalMinutes: null, reason: null, expiresAt: null, code: null,
+  status, bundle: null, requestId: null, approvalMinutes: null, graceMinutes: null, reason: null, expiresAt: null, code: null,
   verificationUrl: null, codePrefilled: false, message, choices: [],
 });
 
@@ -196,6 +207,8 @@ export class DeviceApprovals {
   private requests = new Map<string, Pending>();
   private outcomes = new Map<string, DeviceView>();
   private polls = new Set<Promise<void>>();
+  private settling = new Set<string>();
+  private starts: { workspaceId: string; at: number }[] = [];
   private closed = false;
 
   constructor(private readonly leases: Leases) {}
@@ -203,6 +216,7 @@ export class DeviceApprovals {
   update(config: Config) {
     if (this.config?.status === "ready" && (config.status !== "ready" || config.revision !== this.config.revision)) {
       for (const id of this.requests.keys()) this.cancel(id);
+      this.outcomes.clear();
     }
     this.config = config;
   }
@@ -249,7 +263,7 @@ export class DeviceApprovals {
       return { ...current, message: "Settings changed. Review the saved values before locking." };
     }
     try {
-      await this.leases.createApprovalPins(pinsFor(config.values));
+      await this.leases.createApprovalPins(pinsFor(config.values), () => this.config === config && !this.closed);
       return await this.lockStatus();
     } catch { return { status: "unavailable", revision: null }; }
   }
@@ -281,8 +295,9 @@ export class DeviceApprovals {
     if (this.outcomes.size > 200) this.outcomes.delete(this.outcomes.keys().next().value!);
   }
 
-  cancel(workspaceId: string): DeviceView {
+  cancel(workspaceId: string, requestId?: string): DeviceView {
     const pending = this.requests.get(workspaceId);
+    if (requestId && pending?.id !== requestId) return this.view(workspaceId);
     if (pending) this.finish(workspaceId, pending, empty("idle"));
     else this.outcomes.delete(workspaceId);
     return this.view(workspaceId);
@@ -295,16 +310,23 @@ export class DeviceApprovals {
     await Promise.allSettled(this.polls);
   }
 
-  async start(workspaceId: string, workspaceName: string, bundle?: string, reason?: string, notify = false, ifIdle = false): Promise<DeviceView> {
+  async start(workspaceId: string, bundle?: string, reason?: string, notify = false, ifIdle = false): Promise<DeviceView> {
     const config = this.config;
     if (this.closed || config?.status !== "ready" || !enabled(config.values)) return empty("disabled");
     if (ifIdle && (this.view(workspaceId).status !== "idle" || this.leases.view(workspaceId).phase !== "unapproved")) return this.view(workspaceId);
     if (this.requests.has(workspaceId)) return { ...this.view(workspaceId), message: "An approval request is already open for this workspace." };
+    if (this.settling.has(workspaceId)) return empty("blocked", "The previous approval is still being cleaned up.");
     if (this.leases.approvalInProgress(workspaceId)) return empty("blocked", "A session token is already being checked for this workspace.");
     if (this.requests.size >= 100) return empty("blocked", "Too many approval requests are open.");
     const checkedBundle = bundle ?? config.values.defaultBundle;
     if ((!config.values.allowedBundles.includes(checkedBundle) && checkedBundle !== config.values.defaultBundle) ||
         !bundleName.safeParse(checkedBundle).success) return empty("blocked", "That access bundle is not allowed in Agent Vault.");
+    const now = Date.now();
+    this.starts = this.starts.filter(start => now - start.at < minute);
+    if (this.starts.length >= startsPerMinute ||
+        this.starts.some(start => start.workspaceId === workspaceId && now - start.at < startInterval)) {
+      return empty("blocked", "Too many recent passkey requests. Wait before trying again.");
+    }
     const controller = new AbortController();
     const expiresAt = Date.now() + cap * 1000;
     const id = randomUUID();
@@ -312,8 +334,9 @@ export class DeviceApprovals {
       id, revision: config.revision, controller,
       timer: setTimeout(() => this.finish(workspaceId, pending, empty("error", "The passkey request expired. Start a new approval.")), cap * 1000),
       view: { ...empty("starting"), requestId: id, bundle: checkedBundle, approvalMinutes: config.values.approvalMinutes,
-        reason: reason ? safeText(reason) || null : null, expiresAt },
+        graceMinutes: config.values.graceMinutes, expiresAt },
     };
+    this.starts.push({ workspaceId, at: now });
     this.requests.set(workspaceId, pending);
     this.outcomes.delete(workspaceId);
     const signal = controller.signal;
@@ -324,6 +347,7 @@ export class DeviceApprovals {
       }
       const metadata = await discovery(pins, signal);
       const site = await bindEndpoints({ ...config.values, allowPublicPlainHttp: false });
+      const authorizationStarted = Date.now();
       const result = await exchange(metadata.device, "Device approval", {
         body: new URLSearchParams({ client_id: pins.clientId, scope: "openid" }), signal,
       });
@@ -332,18 +356,28 @@ export class DeviceApprovals {
         throw new VaultError("The provider could not start a device approval. Check the client ID and device grant settings.");
       }
       const flow = response.data;
-      const verificationUrl = linked(flow.verification_uri_complete ?? flow.verification_uri, metadata.origins);
-      if (verificationUrl.includes(flow.device_code) || decodeURIComponent(verificationUrl).includes(flow.device_code)) {
+      const base = linked(flow.verification_uri, metadata.origins);
+      const verificationUrl = flow.verification_uri_complete ? linked(flow.verification_uri_complete, metadata.origins) : base;
+      const publicFields = [verificationUrl, flow.user_code, reason ?? ""];
+      let decoded = verificationUrl;
+      while (/%[0-9a-f]{2}/i.test(decoded)) {
+        decoded = decodeURIComponent(decoded);
+        publicFields.push(decoded);
+      }
+      if (new URL(base).origin !== new URL(verificationUrl).origin ||
+          publicFields.some(value => value.includes(flow.device_code))) {
         throw new VaultError("The provider returned an unsafe approval link.");
       }
       signal.throwIfAborted();
+      const deadline = Math.min(expiresAt, authorizationStarted + flow.expires_in * 1000);
+      if (deadline <= Date.now()) throw new VaultError("The passkey request expired. Start a new approval.");
       clearTimeout(pending.timer);
-      const deadline = Math.min(expiresAt, Date.now() + flow.expires_in * 1000);
       pending.timer = setTimeout(() => this.finish(workspaceId, pending, empty("error", "The passkey request expired. Start a new approval.")),
         Math.max(0, deadline - Date.now()));
       pending.view = { ...pending.view, status: "ready", verificationUrl, code: flow.user_code,
+        reason: reason ? safeText(reason) || null : null,
         codePrefilled: Boolean(flow.verification_uri_complete), expiresAt: deadline };
-      if (notify) void this.leases.requestDevice(workspaceId, safeText(workspaceName), checkedBundle,
+      if (notify) void this.leases.requestDevice(workspaceId, checkedBundle,
         config.values.approvalMinutes, pending.id).catch(() => undefined);
       const task = this.poll(workspaceId, pending, pins, site, metadata, flow, checkedBundle, deadline).catch(error => {
         if (!signal.aborted) this.finish(workspaceId, pending, empty("error", error instanceof VaultError
@@ -376,32 +410,44 @@ export class DeviceApprovals {
         continue;
       }
       const error = z.object({ error: z.string().max(80) }).safeParse(response.data);
-      if (error.success && error.data.error === "authorization_pending") continue;
       if (response.status === 429 || (error.success && error.data.error === "slow_down")) {
         intervalMs += 5_000;
         continue;
       }
       if (!response.ok) {
+        if (error.success && error.data.error === "authorization_pending") continue;
         throw new VaultError(error.success && error.data.error === "access_denied"
           ? "Approval was denied at the provider."
           : error.success && error.data.error === "expired_token" ? "The passkey request expired. Start a new approval."
           : "The provider could not finish this request. Check the device approval settings.");
       }
-      const tokens = z.object({ id_token: z.string().min(1).max(32_768), refresh_token: z.never().optional() })
+      const tokens = z.object({
+        id_token: z.string().min(1).max(32_768), refresh_token: z.never().optional(), error: z.never().optional(),
+      })
         .safeParse(response.data);
       if (!tokens.success) throw new VaultError("The provider must return an ID token and no refresh token. Request only openid.");
       checkJwt(tokens.data.id_token, pins);
       signal.throwIfAborted();
       if (Date.now() >= deadline) break;
       pending.view = { ...pending.view, status: "checking", code: null, verificationUrl: null };
-      let issued: string | undefined;
+      this.settling.add(workspaceId);
       try {
-        issued = await mintSession(site, pins, bundle, tokens.data.id_token, signal);
-        const result = await this.leases.approve(workspaceId, pending.revision, issued, { site, bundle, signal });
-        if (!result.ok) throw new VaultError(result.message);
-        issued = undefined;
+        await mintSession(site, pins, bundle, tokens.data.id_token, signal, async (issued, expiry, failure) => {
+          try {
+            if (failure) throw new VaultError(failure);
+            signal.throwIfAborted();
+            if (Date.now() >= deadline) throw new VaultError("The passkey request expired. Start a new approval.");
+            const result = await this.leases.approve(workspaceId, pending.revision, issued, {
+              site, bundle, signal, deadline, issuedExpiry: expiry,
+            });
+            if (!result.ok) throw new VaultError(result.message);
+          } catch (error) {
+            await this.leases.discardIssued(workspaceId, site, issued, expiry);
+            throw error;
+          }
+        });
       } finally {
-        if (issued) await selfRevoke(site, issued).catch(() => undefined);
+        this.settling.delete(workspaceId);
       }
       this.finish(workspaceId, pending, empty("complete"));
       return;
@@ -469,18 +515,21 @@ export class DeviceApprovals {
   }
 }
 
-async function mintSession(site: Endpoints, pins: Pins, bundle: string, jwt: string, signal: AbortSignal) {
+async function mintSession(site: Endpoints, pins: Pins, bundle: string, jwt: string, signal: AbortSignal,
+  accept: (issued: string, expiry: number, failure?: string) => Promise<void>) {
   const login = await exchange(site.vault + identityLogin, "Vault identity login", {
     address: site.vaultAddress, signal, body: JSON.stringify({ identityId: pins.vaultIdentityId, jwt }),
   });
-  const credentials = z.object({ accessToken: z.string().min(1).max(32768), expiresIn: z.number(),
-    accessTokenMaxTTL: z.number() }).safeParse(login.data);
-  if (!login.ok || !credentials.success) {
+  const credentials = z.object({ accessToken: z.string().min(1).max(32768), expiresIn: z.unknown(),
+    accessTokenMaxTTL: z.unknown() }).safeParse(login.data);
+  if (!credentials.success) {
     throw new VaultError("Vault refused the identity login. Check its issuer, audience, subject and access-token settings.");
   }
   const { accessToken, expiresIn, accessTokenMaxTTL } = credentials.data;
   try {
-    if (expiresIn <= 0 || accessTokenMaxTTL <= 0 || expiresIn > cap || accessTokenMaxTTL > cap) {
+    if (!login.ok || typeof expiresIn !== "number" || typeof accessTokenMaxTTL !== "number" ||
+        !Number.isInteger(expiresIn) || !Number.isInteger(accessTokenMaxTTL) ||
+        expiresIn <= 0 || accessTokenMaxTTL <= 0 || expiresIn > cap || accessTokenMaxTTL > cap) {
       throw new VaultError("Set both Vault identity token lifetimes to at most 5 minutes.");
     }
     signal.throwIfAborted();
@@ -491,9 +540,9 @@ async function mintSession(site: Endpoints, pins: Pins, bundle: string, jwt: str
       address: site.vaultAddress, authorization: accessToken,
       body: JSON.stringify({ projectId: pins.vaultProjectId, accessBundle: bundle, ttl: `${ttl / 1000}s` }),
     });
-    const parsed = z.object({ session: z.object({ token: z.string(), createdAt: z.string(), expiresAt: z.string().nullable(),
-      accessBundle: z.object({ name: z.string() }).nullable() }) }).safeParse(response.data);
-    if (!response.ok || !parsed.success) {
+    const parsed = z.object({ session: z.object({ token: z.string(), createdAt: z.unknown(), expiresAt: z.unknown(),
+      projectId: z.unknown(), accessBundle: z.unknown(), services: z.unknown(), skills: z.unknown() }) }).safeParse(response.data);
+    if (!parsed.success) {
       const problem = z.object({ error: z.string().max(120).optional(), message: z.string().max(512).optional() }).safeParse(response.data);
       const details = problem.success ? problem.data : {};
       const grantHelp = "In Vault, open Access bundles → Options → Manage access.";
@@ -507,13 +556,17 @@ async function mintSession(site: Endpoints, pins: Pins, bundle: string, jwt: str
       throw new VaultError(`Vault did not create a session for “${bundle}”. Check the project membership, bundle name and identity grant. ${grantHelp}`);
     }
     const session = parsed.data.session;
-    const issued = parsePaste(session.token);
-    const lifetime = Date.parse(session.expiresAt ?? "") - Date.parse(session.createdAt);
-    if (session.accessBundle?.name !== bundle || !Number.isFinite(lifetime) || lifetime <= 0 || lifetime > ttl + 5_000) {
-      await selfRevoke(site, issued).catch(() => undefined);
-      throw new VaultError("Vault returned a different bundle or a session that lasts too long.");
-    }
-    return issued;
+    if (!/^agv_[A-Za-z0-9_-]{20,512}$/.test(session.token)) throw new VaultError("Vault returned an invalid session credential.");
+    const expiry = typeof session.expiresAt === "string" ? Date.parse(session.expiresAt) : NaN;
+    const created = typeof session.createdAt === "string" ? Date.parse(session.createdAt) : NaN;
+    const named = z.object({ name: z.string() }).safeParse(session.accessBundle);
+    const lifetime = expiry - created;
+    const bundleOnly = session.projectId === pins.vaultProjectId && Array.isArray(session.services) &&
+      !session.services.length && Array.isArray(session.skills) && !session.skills.length;
+    await accept(session.token, Number.isFinite(expiry) ? expiry : Infinity,
+      !response.ok || !bundleOnly || !named.success || named.data.name !== bundle ||
+      !Number.isFinite(lifetime) || lifetime <= 0 || lifetime > ttl
+        ? "Vault returned invalid session metadata, a different bundle, or a session that lasts too long." : undefined);
   } finally {
     await exchange(site.vault + revokeIdentity, "Vault identity token revocation", {
       address: site.vaultAddress, body: JSON.stringify({ accessToken }),

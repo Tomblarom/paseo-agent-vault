@@ -329,7 +329,7 @@ export async function mcpCall(dispatcher: ProxyAgent, leaseSignal: AbortSignal, 
     throw new VaultError("This MCP service needs a valid HTTPS endpoint.");
   }
   const signal = AbortSignal.any([leaseSignal, AbortSignal.timeout(timeoutMs)]);
-  const client = new Client({ name: "paseo-agent-vault", version: "0.1.0" });
+  const client = new Client({ name: "paseo-agent-vault", version: "0.2.0" });
   let truncated = false;
   let received = 0;
   const remote = new StreamableHTTPClientTransport(target, {

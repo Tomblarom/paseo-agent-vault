@@ -6,9 +6,9 @@ administrator. It does not depend on Authentik-specific endpoints or claims.
 
 | Surface | Interface |
 | --- | --- |
-| OpenID provider | OpenID Connect discovery, RFC 8628 device authorization and token polling, signed ID token. Verification URLs and network endpoints are checked against host-pinned origins. |
-| Vault machine identity | `POST /api/v1/auth/oidc-auth/login` for login and `POST /api/v1/auth/token/revoke` for disposal. |
-| Vault sessions | `POST /api/v1/agent-vault/sessions` creates a named-bundle session. `GET /api/v1/agent-vault/session/services` discovers scope and expiry. `POST /api/v1/agent-vault/session/revoke` revokes by session token. |
+| OpenID provider | OpenID Connect discovery, RFC 8628 device authorization and token polling, signed ID token. The same-origin and HTTPS policy is stricter than OIDC discovery. Verification URLs and network endpoints are checked against host-pinned origins. |
+| Vault machine identity | `POST /api/v1/auth/oidc-auth/login` for login and `POST /api/v1/auth/token/revoke` for disposal (published in the v0.167.31 OpenAPI schema). |
+| Vault sessions | `POST /api/v1/agent-vault/sessions` creates a named-bundle session. `GET /api/v1/agent-vault/session/services` discovers scope and expiry. On v0.167.31 the observed discovery expiry is rounded down to seconds relative to the mint and admin list replies. The plugin accepts that rounding without extending the local deadline. `POST /api/v1/agent-vault/session/revoke` revokes by session token. |
 | Vault proxy | HTTP proxy, verified target TLS, and documented `/_agent-vault/ca` certificate endpoint. The administrator can copy the proxy SHA-256 pin from Vault. Without a pin, the installed plugin uses the undocumented `/api/v1/agent-vault/session/proxy-ca-fingerprints` route used by the CLI. This route was verified on v0.167.31. If its response is unsupported, the plugin asks for the explicit pin. |
 | Session guard | Public Universal Auth login, session listing with `scope=all`, revoke by session ID. Uses a separate project Admin identity. |
 | Paseo server | Public plugin RPC, settings, notification, agent-tool and lifecycle-hook APIs. Workspace refresh and activity use the public SDK. Agent work is observed with a paginated inventory and lifecycle events. |

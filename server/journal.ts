@@ -94,10 +94,12 @@ export class Journal {
 
   async loadApprovalPins(): Promise<unknown> {
     await this.checkDirectory();
-    return this.readJson("approval.json", 16_384);
+    // The exclusive publish briefly gives the file a second link. A crash
+    // between link and unlink can leave both names pointing at the same pins.
+    return this.readJson("approval.json", 16_384, 2);
   }
 
-  async createApprovalPins(pins: unknown): Promise<boolean> {
+  async createApprovalPins(pins: unknown, current = () => true): Promise<boolean> {
     await this.checkDirectory();
     const data = JSON.stringify(pins) + "\n";
     if (Buffer.byteLength(data) > 16_384) throw new Error("Approval file size limit exceeded");
@@ -107,6 +109,7 @@ export class Journal {
       await file.writeFile(data);
       await file.sync();
       await file.close();
+      if (!current()) return false;
       // Publish a complete file exclusively, including against a concurrent host write.
       await link(staged, path.join(this.directory, "approval.json"));
       return true;
@@ -157,7 +160,7 @@ export class Journal {
     return parsed.data;
   }
 
-  private async readJson(filename: string, maximumBytes: number): Promise<unknown> {
+  private async readJson(filename: string, maximumBytes: number, maximumLinks = 1): Promise<unknown> {
     const name = path.join(this.directory, filename);
     const file = await (async () => {
       const entry = await lstat(name);
@@ -170,7 +173,7 @@ export class Journal {
     if (!file) return undefined;
     try {
       const stat = await file.stat();
-      if (!stat.isFile() || !ownerOnly(stat, 0o077) || stat.nlink !== 1 ||
+      if (!stat.isFile() || !ownerOnly(stat, 0o077) || stat.nlink > maximumLinks ||
           stat.size > maximumBytes) throw new Error("Unsafe journal file");
       const contents = await file.readFile("utf8");
       try { return JSON.parse(contents); } catch { throw new SyntaxError("Incomplete journal data"); }

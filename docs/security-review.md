@@ -58,37 +58,52 @@ See [verification](verification.md) for what was reproduced and the
 [registry form](https://github.com/getpaseo/plugins/blob/main/.github/ISSUE_TEMPLATE/submit-plugin.yml)
 for the publication requirements.
 
-## v0.2.0 changes for review
+## Independent review of v0.2.0
 
-- The public device client ID can be reused by anyone. Authentik does not
-  show the comparison code. Approve only what you just opened from the Agent
-  Vault page and never from a link in chat. An authorized person's
-  confirmation of a foreign request can let the initiator obtain any
-  identity-granted bundle with any lifetime Vault accepts. Limit bundle
-  permissions and monitor unexpected sessions. A five-minute JWT can be
-  exchanged again before expiry. The one-use Infisical limit applies to
-  each resulting identity token.
-- The daemon-only approval configuration pins the issuer, client, Vault,
-  project, identity, proxy, bundles and durations. RPCs can request and cancel
-  an approval and display its verification link and user code. The device
-  code, JWT and Infisical identity token stay inside the daemon process.
-  The session token goes to the existing lease journal. A token-only installation
-  requires the same one-time lock before accepting a new token. The settings
-  confirmation creates an owner-only file exclusively. A daemon client could
-  lock other values before the first confirmation. Administrators can pre-provision
-  the file on the host. After the lock, a mismatch blocks both approval paths
-  and RPC cannot replace or remove the file. Same-user host processes can modify
-  the pins or inspect the running plugin.
-- The optional guard compares creation and expiration timestamps and acts
-  after issuance. It holds a standing Agent Vault Admin credential, which
-  can mint sessions as well as list and revoke them. Run it outside the
-  machine where agents run. Revocation can take effect only after the
-  guard and proxy check in. A webhook can deliver twice after an ambiguous
-  acknowledgment. Use the session ID for receiver deduplication.
-- Pasted sessions are checked against the maximum remaining lifetime reported
-  by Vault. Rejection starts token self-revocation and records it for retry
-  if Vault is unavailable. Upgrade keeps the deadlines of already approved
-  sessions. A mint response lost after Infisical commits can leave a session
-  until its requested expiry or external revocation.
+Scope: branch `passkey-approval-feasibility` at `ceee4ff` and the fixes below,
+against `39c1208`. The shipped Paseo version under test was 0.22.4.
+Review and tests used local or disposable resources.
 
-The independent review above did not cover the v0.2.0 changes.
+| Severity | Finding | Disposition |
+| --- | --- | --- |
+| High | Human approval depends on the provider configuration and trust boundary. The public client is usable outside Paseo. Authentik lacks a comparison code on its confirmation screen. A successful authorization outside Paseo can mint any identity-granted bundle with a Vault-supported lifetime. Vault does not bind that authorization to the approved workspace, bundle or lifetime. | Open release decision. A trusted operator, mandatory fresh WebAuthn, subject and audience binding, and narrow grants reduce exposure. A separate authority and issuance policy are needed for a stronger guarantee. The optional guard detects violations after issuance. |
+| High | The first lock is writable by any client with the necessary daemon RPC and settings permissions. The plugin and same-OS-user processes share authority over files. A daemon client that can manage trusted plugins or run unrestricted host commands has authority beyond the settings lock. | Open deployment boundary. Pre-provision approval pins before granting daemon access. Restrict command, plugin-management and file access independently of Agent Vault. The settings lock prevents redirection through ordinary settings writes once provisioned. Bubblewrap is convenience isolation. |
+| High | A mint returning a token with invalid metadata or arriving after cancellation could skip durable cleanup. The minted reply did not reject extra scope and both paths accepted up to five extra seconds. | Queue rejected minted credentials for revocation, with best-effort direct revoke if storage fails. Verify named bundle, empty additional scope, expiry and project. Require discovery to agree with mint before activation, accepting only the observed downward rounding to whole seconds. Apply a strict maximum and check the request deadline at activation. A lost mint response can still leave an unused Vault session. |
+| Medium | Canceled and remounted requests could generate repeated provider calls and notices. A stale cancellation could cancel a newer request. | Rate-limit provider starts per workspace and host, rate-limit notifications separately, and require the request ID for panel cancellation. Keep one current request per workspace and suppress another mint during cleanup. The panel groups the link, user code, bundle and duration from one response and hides expired or stale-notification links. An already opened provider page can remain open after local cancellation. |
+| Medium | An explicitly configured second origin could downgrade HTTPS discovery to an HTTP endpoint. The verification code and both verification URLs had incomplete validation. | Enforce the issuer's scheme for pinned provider origins and reject network redirects. Check both verification URLs, reject known device code material from the visible link and user code, and pin loopback HTTP localhost connections. HTTPS origins are operator trust decisions. Pre-lock connection tests are credential-free outbound probes and require a daemon with trusted clients. |
+| Medium | A lock write could race a newer settings revision and a crash between hard link and unlink could leave a valid file unreadable. | Recheck the reviewed revision during staging, publish exclusively, and accept the two links expected during interrupted publication. A race that saves different settings after publication produces a mismatch. Corrupt and unsafe lock files fail closed and remain in place. |
+| Medium | The guard default allowed eight hours. Webhook latency delayed later revokes, and one bad page or unreadable receipt volume suppressed all enforcement. | Default to seven hours, validate and bound replies, enforce violations from confirmed rows before webhook delivery, and continue enforcement during receipt failures. A failed scan or delivery suppresses the success heartbeat. Use an external missed-heartbeat alert. Offset pagination can still miss a moving or deleted row. |
+| Medium | Pasted-token discovery exposes only remaining lifetime. Vault can issue longer, unlimited, or externally usable sessions before the plugin sees them. | Reject and queue revocation for sessions with remaining time above the local cap or no expiry. An operator must create the token in Vault with the original duration limit. Preserve already approved v0.1.0 lease deadlines. An original lifetime guarantee for paste needs a trusted issuance timestamp or Vault enforcement. |
+| Low | The approval view omitted grace and stopped showing a warning when a legacy Vault session outlasted the local cutoff. | Show the review window and grace together and restore the expiry and original destination information when relevant. |
+
+### Credential handling and operator limits
+
+- Vault verifies the ID token signature, issuer, audience and subject through its
+  configured OIDC Auth integration. The plugin checks claims and lifetime before
+  forwarding the ID token to the locked Vault. Keep the 300-second limits and
+  one-use policy configured in Vault. The login reply does not expose the use
+  limit. The plugin makes one mint request and attempts identity-token revocation
+  on exit. A provider refresh token is refused. No OAuth access token is used.
+  A short-lived ID token remains replayable until its expiry if acquired.
+- The client sees the user code and verification URL. Device credentials and
+  identity credentials stay in memory during the flow. A session token may
+  pass through the masked paste input and is stored in the private lease journal
+  for recovery and revocation. Trusted services and administrators must keep
+  credentials out of arbitrary labels, free text, and responses.
+- Paste and proxy deployments using plaintext HTTP expose session credentials
+  to observers on that hop. For production, use HTTPS or a trusted encrypted
+  tunnel to a loopback proxy. CA pinning verifies the target TLS handshake.
+  Default settings retain the private-HTTP compatibility path.
+- The guard's standing project Admin credential can mint and revoke independently.
+  Run it outside the agent host with a dedicated identity, secret files and
+  network controls. A receiving webhook sees session metadata. Receipts reduce
+  repeats across restart. Crashes or ambiguous acknowledgments require receiver
+  deduplication by session ID. An unseen, malformed or recently issued session
+  can remain usable until a successful scan and proxy refresh.
+- Lease transitions leave agents running. Crash, manual revoke, expiration and
+  hard cutoff can end a protected request. Keep the Paseo plugin optional.
+  Paseo can fail an individual launch if a waiting hook fails or times out.
+  Marking a plugin required is a daemon-wide availability choice.
+
+See [verification](verification.md) for the disposable checks. The upstream
+proposals in the [interface audit](interface-audit.md) are drafts.

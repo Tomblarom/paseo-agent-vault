@@ -6,7 +6,10 @@ a signed ID token valid for at most 5 minutes for the public client, and can
 require a fresh passkey for each device authorization. The device request
 uses only `openid`. Enable no refresh grant or refresh scope. The one-button
 opening uses `verification_uri_complete` when the provider supplies it.
-Providers that only supply `verification_uri` require code entry.
+Providers that only supply `verification_uri` require code entry. A fresh
+browser sign-in, separate consent page or code entry adds interactions to
+the three-action path. Verify this with the exact native phone and provider
+configuration you intend to use.
 
 ## Set up the provider
 

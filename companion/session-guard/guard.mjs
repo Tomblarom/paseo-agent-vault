@@ -7,6 +7,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const sessionPath = "/api/v1/agent-vault/sessions";
 const limit = 100;
+const bodyLimit = 4 * 1024 * 1024;
+const deliveryLimit = 20;
 
 class GuardError extends Error {}
 
@@ -58,7 +60,7 @@ export async function configuration(env) {
     clientSecret: await setting(env, "VAULT_CLIENT_SECRET"),
     webhookBearer: await setting(env, "WEBHOOK_BEARER", false),
     topic: await setting(env, "WEBHOOK_TOPIC", false),
-    maxMs: int(env, "MAX_LIFETIME_SECONDS", 28800, 60, 31536000) * 1000,
+    maxMs: int(env, "MAX_LIFETIME_SECONDS", 25200, 60, 31536000) * 1000,
     pollMs: int(env, "POLL_SECONDS", 30, 5, 3600) * 1000,
     heartbeatMs: int(env, "HEARTBEAT_SECONDS", 3600, 5, 86400) * 1000,
     stateDirectory: env.STATE_DIRECTORY ?? "/state",
@@ -68,7 +70,10 @@ export async function configuration(env) {
 async function request(fetcher, destination, operation, init = {}, hasJson = true) {
   let reply;
   try {
-    reply = await fetcher(destination, { ...init, redirect: "error", signal: AbortSignal.timeout(10000) });
+    const timeout = AbortSignal.timeout(10000);
+    reply = await fetcher(destination, {
+      ...init, redirect: "error", signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+    });
   } catch {
     throw new GuardError(`${operation} could not reach its server.`);
   }
@@ -80,8 +85,22 @@ async function request(fetcher, destination, operation, init = {}, hasJson = tru
     await reply.body?.cancel().catch(() => undefined);
     return;
   }
-  try { return await reply.json(); }
-  catch { throw new GuardError(`${operation} returned invalid JSON.`); }
+  const reader = reply.body?.getReader();
+  try {
+    const chunks = [];
+    let size = 0;
+    if (!reader) throw new Error();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > bodyLimit) throw new Error();
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new GuardError(`${operation} returned invalid or oversized JSON.`);
+  } finally { await reader?.cancel().catch(() => undefined); }
 }
 
 export function connections(config, fetcher = fetch) {
@@ -101,76 +120,106 @@ export function connections(config, fetcher = fetch) {
       if (access && Date.now() < access.until) return access.token;
       const result = await request(fetcher, config.vault + "/api/v1/auth/universal-auth/login", "Vault login",
         post({ clientId: config.clientId, clientSecret: config.clientSecret }));
-      if (typeof result.accessToken !== "string" || !result.accessToken) {
-        throw new GuardError("Vault login did not return an access token.");
+      if (typeof result?.accessToken !== "string" || !result.accessToken || result.accessToken.length > 32768 ||
+          !Number.isInteger(result.expiresIn) || result.expiresIn <= 0) {
+        throw new GuardError("Vault login did not return a finite access token.");
       }
       access = { token: result.accessToken, until: Date.now() + Math.max(0, Number(result.expiresIn) - 15) * 1000 };
       return access.token;
     },
-    async list(token, offset) {
+    async list(token, offset, signal) {
       const query = new URLSearchParams({ projectId: config.projectId, scope: "all", limit: String(limit), offset: String(offset) });
       return request(fetcher, config.vault + sessionPath + "?" + query, "Session listing",
-        { headers: { authorization: `Bearer ${token}` } });
+        { headers: { authorization: `Bearer ${token}` }, signal });
     },
     async revoke(token, id) {
+      if (typeof id !== "string" || !uuid.test(id)) throw new GuardError("Vault returned an invalid session ID.");
       await request(fetcher, `${config.vault}${sessionPath}/${id}/revoke`, "Session revocation", post(undefined, token), false);
     },
-    async notify(event) {
-      await request(fetcher, config.webhook, "Webhook delivery", post({
+    async notify(event, signal) {
+      await request(fetcher, config.webhook, "Webhook delivery", { ...post({
         ...event, message: event.text, ...(config.topic ? { topic: config.topic } : {}),
-      }, config.webhookBearer), false);
+      }, config.webhookBearer), signal }, false);
     },
     forgetLogin() { access = undefined; },
   };
 }
 
-async function sessionSnapshot(list, token, identityId) {
+async function sessionSnapshot(list, token, config) {
   const matching = new Map();
-  for (let offset = 0, pageCount = 0; pageCount < 1000; pageCount++) {
-    const page = await list(token, offset);
-    if (!Array.isArray(page.sessions) || page.sessions.length > limit ||
+  const seen = new Set();
+  const deadline = AbortSignal.timeout(30_000);
+  let failed;
+  for (let offset = 0, pageCount = 0; pageCount < 1000 && !deadline.aborted; pageCount++) {
+    let page;
+    try { page = await list(token, offset, deadline); }
+    catch (error) { return { sessions: matching.values(), failed: error }; }
+    if (!Array.isArray(page?.sessions) || page.sessions.length > limit ||
         !Number.isSafeInteger(page.totalCount) || page.totalCount < 0) {
-      throw new GuardError("Vault returned an invalid session list.");
+      return { sessions: matching.values(), failed: new GuardError("Vault returned an invalid session list.") };
     }
     for (const row of page.sessions) {
-      if (row.actor?.type !== "machineIdentity" || row.actor.id !== identityId) continue;
+      if (typeof row?.id !== "string" || !uuid.test(row.id) ||
+          !["machineIdentity", "user"].includes(row.actor?.type) ||
+          (row.actor.id !== null && (typeof row.actor.id !== "string" || !uuid.test(row.actor.id)))) {
+        failed = new GuardError("Vault returned a session without a valid ID or actor.");
+        continue;
+      }
+      if (seen.has(row.id)) {
+        failed = new GuardError("Vault session pages shifted during the scan.");
+        if (row.actor.type !== "machineIdentity" || row.actor.id?.toLowerCase() !== config.identityId) matching.delete(row.id);
+        continue;
+      }
+      seen.add(row.id);
+      if (row.actor.type !== "machineIdentity" || row.actor.id?.toLowerCase() !== config.identityId) continue;
       const created = Date.parse(row.createdAt);
       const expires = row.expiresAt === null ? null : Date.parse(row.expiresAt);
-      if (!uuid.test(row.id) || !Number.isFinite(created) ||
+      if ((row.projectId !== undefined && row.projectId !== config.projectId) ||
+        !["active", "revoked", "expired"].includes(row.status) || !Number.isFinite(created) ||
         (expires !== null && (!Number.isFinite(expires) || expires < created))) {
-        throw new GuardError("Vault returned an invalid watched session.");
+        failed = new GuardError("Vault returned an invalid watched session.");
+        continue;
       }
       matching.set(row.id, { id: row.id, created, expires, active: row.status === "active" });
     }
     offset += page.sessions.length;
-    if (offset >= page.totalCount) return matching.values();
+    if (offset >= page.totalCount) return { sessions: matching.values(), failed };
     if (!page.sessions.length) break;
   }
-  throw new GuardError("Vault session listing did not finish. Use a smaller dedicated project.");
+  return { sessions: matching.values(), failed: new GuardError("Vault session listing did not finish. Use a smaller dedicated project.") };
 }
 
 export async function poll(config, api, recorded) {
   const token = await api.login();
-  const sessions = await sessionSnapshot(api.list, token, config.identityId);
-  let failed;
-  for (const row of sessions) {
+  const snapshot = await sessionSnapshot(api.list, token, config);
+  let failed = snapshot.failed;
+  const events = [];
+  for (const row of snapshot.sessions) {
     const violation = row.expires === null || row.expires - row.created > config.maxMs;
     try {
       if (violation && row.active) await api.revoke(token, row.id);
-      if (recorded.has(row.id)) continue;
+      if (recorded.has(row.id) || events.length >= deliveryLimit) continue;
       const text = violation
         ? row.active ? "Agent Vault session exceeded the allowed lifetime and was revoked."
           : "A closed Agent Vault session exceeded the allowed lifetime."
         : "New Agent Vault session.";
-      await api.notify({
+      events.push({
         event: "session", text, sessionId: row.id, createdAt: new Date(row.created).toISOString(),
         expiresAt: row.expires === null ? null : new Date(row.expires).toISOString(),
         exceedsMaximumLifetime: violation,
       });
-      await recorded.add(row.id);
     } catch (error) {
       failed ??= error;
     }
+  }
+  // An unavailable or slow webhook must never delay revocation of a later row.
+  const webhookWindow = AbortSignal.timeout(10_000);
+  for (const event of events) {
+    try {
+      webhookWindow.throwIfAborted();
+      await api.notify(event, webhookWindow);
+      await recorded.add(event.sessionId);
+    } catch (error) { failed ??= error; }
   }
   if (failed) throw failed;
 }
@@ -212,14 +261,20 @@ export async function receiptStore(directory, config) {
 async function run() {
   const config = await configuration(process.env);
   const api = connections(config);
-  const recorded = await receiptStore(config.stateDirectory, config);
+  let recorded;
   const stop = new AbortController();
   process.once("SIGINT", () => stop.abort());
   process.once("SIGTERM", () => stop.abort());
   let lastHeartbeat = -Infinity;
   while (!stop.signal.aborted) {
     try {
-      await poll(config, api, recorded);
+      try { recorded ??= await receiptStore(config.stateDirectory, config); }
+      catch (error) {
+        // Continue enforcing expiry if the volume is missing or corrupted.
+        // Suppress notifications whose receipts we could not save.
+        await poll(config, api, { has: () => true });
+        throw error;
+      }
       if (Date.now() - lastHeartbeat >= config.heartbeatMs) {
         await api.notify({ event: "heartbeat", text: "Agent Vault session guard check completed." });
         lastHeartbeat = Date.now();

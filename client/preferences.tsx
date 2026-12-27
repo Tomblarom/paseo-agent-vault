@@ -50,7 +50,7 @@ function Form({ revision, hostId, values, saving, error, save, color }: {
     "reminderMinutes" | "issuer" | "clientId" | "vaultProjectId" | "vaultIdentityId" | "defaultBundle" | "allowedBundles") =>
     (text: string) => setDraft(previous => ({ ...previous, [key]: text }));
   const submit = () => {
-    const parsed = settings.schema.safeParse({
+    const parsed = settings.schema.refine(values => values.graceMinutes <= 120).safeParse({
       ...draft, allowedBundles: draft.allowedBundles.split(",").map(value => value.trim()).filter(Boolean),
       approvalMinutes: Number(draft.approvalMinutes),
       graceMinutes: Number(draft.graceMinutes), reminderMinutes: Number(draft.reminderMinutes),
