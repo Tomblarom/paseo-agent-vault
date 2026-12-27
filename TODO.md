@@ -16,7 +16,7 @@ The [interface audit](docs/interface-audit.md) includes draft upstream proposals
 - [x] Run the real Claude and Codex agent acceptance for access refusal, bundle requests, passkey approval, grace, revoke, and re-approval.
 - [ ] Verify on a phone with a native notification and passkey prompt, and complete independent security review before release.
 - [x] Audit the plugin's Paseo and Infisical interfaces against public documentation. Record the compatibility baseline and draft upstream proposals.
-- [ ] Guide a first-time operator through an empty Paseo daemon and Vault using only the README and UI. Cover self-hosted and Cloud setup, and label untested plan or deployment behavior.
+- [x] A fresh operator completed both self-hosted approval paths using only the README and UI. Cloud setup is documented and account tests remain unverified.
 - [x] Verify Keycloak as a second device-flow provider and document the public Microsoft Entra option and its untested limits.
 - [x] Support Vault navigation, browser clipboard paste and native OS Paste. Reject and self-revoke over-long new sessions, and preserve existing lease deadlines during upgrades.
 - [x] Add and verify an independent optional watchdog with an Agent Vault Admin identity, a generic webhook, durable session receipts, and a heartbeat.

@@ -15,7 +15,7 @@ const identityId = "71000000-0000-4000-8000-000000000002";
 async function setup(t: TestContext) {
   const marker = randomBytes(24).toString("base64url");
   const sessionMarker = ["agv", randomBytes(24).toString("base64url")].join("_");
-  let mode: "allow" | "deny" | "wrong-user" | "pending" = "allow";
+  let mode: "allow" | "deny" | "wrong-user" | "pending" | "no-membership" | "no-grant" = "allow";
   let window = 6;
   let origin = "";
   let disclosures = 0;
@@ -69,6 +69,8 @@ async function setup(t: TestContext) {
     }
     if (req.url === "/api/v1/agent-vault/sessions") {
       if (req.headers.authorization !== "Bearer " + marker) disclosures++;
+      if (mode === "no-membership") return respond(403, { error: "ProjectMembershipNotFound", message: marker });
+      if (mode === "no-grant") return respond(400, { error: "AccessBundleNotGranted", message: marker });
       const parsed = JSON.parse(body);
       minted.push({ accessBundle: parsed.accessBundle, ttl: parsed.ttl });
       return respond(200, { session: {
@@ -212,4 +214,21 @@ test("connection checks before locking send no credentials and name an unreachab
   assert.ok(results.some(result => result.step === "Proxy address" && !result.ok));
   assert.equal(f.probes(), 2);
   assert.equal(f.errors(), 0);
+});
+
+
+test("names the requested bundle and gives distinct membership and grant instructions", async t => {
+  const f = await setup(t);
+  for (const [mode, guidance] of [
+    ["no-membership", /Add the machine identity as a Member/],
+    ["no-grant", /Check the exact name and grant the identity access/],
+  ] as const) {
+    f.setMode(mode);
+    await f.devices.start(workspaceId, "Fixture", "manage");
+    await until(() => f.devices.view(workspaceId).status === "error");
+    const result = f.devices.view(workspaceId);
+    assert.match(result.message ?? "", guidance);
+    assert.match(result.message ?? "", /“manage”.*Access bundles → Options → Manage access/);
+    assert.ok(f.safe(result));
+  }
 });

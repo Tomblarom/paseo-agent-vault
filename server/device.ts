@@ -494,13 +494,14 @@ async function mintSession(site: Endpoints, pins: Pins, bundle: string, jwt: str
     const parsed = z.object({ session: z.object({ token: z.string(), createdAt: z.string(), expiresAt: z.string().nullable(),
       accessBundle: z.object({ name: z.string() }).nullable() }) }).safeParse(response.data);
     if (!response.ok || !parsed.success) {
-      const problem = z.object({ error: z.string().max(120) }).safeParse(response.data);
-      const code = problem.success ? problem.data.error : "";
+      const problem = z.object({ error: z.string().max(120).optional(), message: z.string().max(512).optional() }).safeParse(response.data);
+      const details = problem.success ? problem.data : {};
       const grantHelp = "In Vault, open Access bundles → Options → Manage access.";
-      if (code === "ProjectMembershipNotFound") {
+      if (details.error === "ProjectMembershipNotFound" || /^You are not a member of this project\b/i.test(details.message ?? "")) {
         throw new VaultError(`Vault refused “${bundle}”. Add the machine identity as a Member of the Agent Vault project. ${grantHelp}`);
       }
-      if (code === "AccessBundleNotGranted") {
+      // Vault deliberately gives a missing bundle and an ungranted bundle the same error.
+      if (details.error === "AccessBundleNotGranted") {
         throw new VaultError(`“${bundle}” is unavailable to this identity. Check the exact name and grant the identity access. ${grantHelp}`);
       }
       throw new VaultError(`Vault did not create a session for “${bundle}”. Check the project membership, bundle name and identity grant. ${grantHelp}`);

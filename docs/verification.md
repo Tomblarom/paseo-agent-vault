@@ -188,3 +188,33 @@ limit was observed in the completed run.
   plugin reload. Native mobile push and the native passkey prompt were
   outside this browser-based run.
 - TypeScript, all 23 plugin tests and all four companion tests passed.
+
+
+## 2026-12-27 first-time setup follow-up
+
+A fresh tester completed token approval and Authentik passkey setup using
+only the README and installed UI. The follow-up ran on a disposable Paseo
+0.22.4 daemon, Infisical v0.167.31, and Authentik 2026.11.1.
+
+- The live widget prepared a default request when opened manually. Measured
+  at 390 × 844: one workspace-header click, one **Approve** click next to
+  the code, and one virtual WebAuthn confirmation. The notification handler
+  opens that same panel for the existing request ID. A native push tap was
+  outside the browser run.
+- In the Infisical UI, expanded the project sidebar and followed **My
+  Resources → Services → Create session → Your own sandbox → Create now**.
+  The Sessions page itself had no create action.
+- A wrong Vault URL failed the credential-free check before locking and
+  named the Vault URL field. The corrected URL and proxy checks passed,
+  then locking succeeded. The address-format check reports format only.
+- An eight-hour token pasted into the live panel reported the seven-hour
+  maximum and confirmed revocation on the first attempt and on a retry.
+- Vault refused both an ungranted bundle and a misspelled bundle. The
+  panel named the requested bundle and pointed to **Access bundles →
+  Options → Manage access**. Vault deliberately uses the same error for
+  both cases. A disposable machine identity without a project membership
+  received HTTP 403 with `ProjectMembershipNotFound` from the live session
+  endpoint. The automated test verifies the separate plugin message.
+- Retook and inspected the changed compact screenshot. Its verification
+  code was consumed by the disposable approval. The image contains no
+  host chrome, paths, or hover cards.
