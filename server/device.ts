@@ -6,7 +6,7 @@ import { z } from "zod";
 import { bundleName, minute, settings, type DeviceView, type LockView, type VaultSettings } from "../shared/contracts";
 import type { Leases } from "./leases";
 import {
-  bindEndpoints, boundedJson, directAgent, parsePaste, publicOrigin, redact, selfRevoke, VaultError,
+  bindEndpoints, boundedJson, directAgent, parsePaste, pinPlainHttp, publicOrigin, redact, selfRevoke, VaultError,
   type Endpoints,
 } from "./network";
 
@@ -70,7 +70,8 @@ function enabled(values: VaultSettings) {
 
 function pinsFor(values: VaultSettings): Pins {
   const pins = normalized(values);
-  if (!pins.vaultUrl || !pins.proxyAddress) throw new VaultError("Enter valid Vault and proxy addresses and save them first.");
+  if (!pins.vaultUrl) throw new VaultError("Enter a valid Vault URL and save it first.");
+  if (!pins.proxyAddress) throw new VaultError("Enter a valid proxy address and save it first.");
   if (pins.caFingerprint && !/^[a-f0-9]{64}$/.test(pins.caFingerprint)) throw new VaultError("Enter a SHA-256 CA fingerprint.");
   if (enabled(values)) {
     if (!pins.issuer || !pins.clientId || !pins.vaultIdentityId || !pins.vaultProjectId || !pins.defaultBundle) {
@@ -173,7 +174,7 @@ function checkJwt(token: string, pins: Pins) {
 }
 
 const empty = (status: DeviceView["status"], message: string | null = null): DeviceView => ({
-  status, bundle: null, approvalMinutes: null, reason: null, expiresAt: null, code: null,
+  status, bundle: null, requestId: null, approvalMinutes: null, reason: null, expiresAt: null, code: null,
   verificationUrl: null, codePrefilled: false, message, choices: [],
 });
 
@@ -294,9 +295,10 @@ export class DeviceApprovals {
     await Promise.allSettled(this.polls);
   }
 
-  async start(workspaceId: string, workspaceName: string, bundle?: string, reason?: string, notify = false): Promise<DeviceView> {
+  async start(workspaceId: string, workspaceName: string, bundle?: string, reason?: string, notify = false, ifIdle = false): Promise<DeviceView> {
     const config = this.config;
     if (this.closed || config?.status !== "ready" || !enabled(config.values)) return empty("disabled");
+    if (ifIdle && (this.view(workspaceId).status !== "idle" || this.leases.view(workspaceId).phase !== "unapproved")) return this.view(workspaceId);
     if (this.requests.has(workspaceId)) return { ...this.view(workspaceId), message: "An approval request is already open for this workspace." };
     if (this.leases.approvalInProgress(workspaceId)) return empty("blocked", "A session token is already being checked for this workspace.");
     if (this.requests.size >= 100) return empty("blocked", "Too many approval requests are open.");
@@ -305,10 +307,11 @@ export class DeviceApprovals {
         !bundleName.safeParse(checkedBundle).success) return empty("blocked", "That access bundle is not allowed in Agent Vault.");
     const controller = new AbortController();
     const expiresAt = Date.now() + cap * 1000;
+    const id = randomUUID();
     const pending: Pending = {
-      id: randomUUID(), revision: config.revision, controller,
+      id, revision: config.revision, controller,
       timer: setTimeout(() => this.finish(workspaceId, pending, empty("error", "The passkey request expired. Start a new approval.")), cap * 1000),
-      view: { ...empty("starting"), bundle: checkedBundle, approvalMinutes: config.values.approvalMinutes,
+      view: { ...empty("starting"), requestId: id, bundle: checkedBundle, approvalMinutes: config.values.approvalMinutes,
         reason: reason ? safeText(reason) || null : null, expiresAt },
     };
     this.requests.set(workspaceId, pending);
@@ -418,10 +421,18 @@ export class DeviceApprovals {
         results.push({ step, ok: false, message: error instanceof VaultError ? error.message : "The check did not complete." });
       }
     };
-    const pins = await check("Host trust", () => this.trusted(config.values), "Settings match the daemon's approval file.");
-    if (!results[0]?.ok) return results;
-    if (pins && enabled(config.values)) {
-      const metadata = await check("OpenID provider", () => discovery(pins), "The issuer publishes device approval and token endpoints.");
+    const trust = await this.lockStatus();
+    if (trust.status === "mismatch" || trust.status === "unavailable") {
+      await check("Host lock", () => this.trusted(config.values), "Settings match the host lock.");
+      return results;
+    }
+    const pins = await check("Address format", async () => trust.status === "locked"
+      ? this.trusted(config.values) : pinsFor(config.values), "The saved settings have a valid format.");
+    if (!pins) return results;
+    if (trust.status === "unlocked") results.push({ step: "Host lock", ok: true, checked: false,
+      message: "The settings are unlocked. These checks do not send credentials." });
+    if (enabled(config.values)) {
+      const metadata = await check("OpenID issuer", () => discovery(pins), "The issuer publishes device approval and token endpoints.");
       if (metadata) await check("Provider signing keys", async () => {
         const reply = await exchange(metadata.jwks, "Provider signing keys");
         if (!reply.ok || !z.object({ keys: z.array(z.unknown()).min(1) }).safeParse(reply.data).success) {
@@ -429,15 +440,17 @@ export class DeviceApprovals {
         }
       }, "The provider publishes signing keys. Vault verifies the ID token during approval.");
     }
-    const origin = await check("Addresses", () => bindEndpoints(config.values), "The Vault and proxy addresses are valid.");
-    if (!origin) return results;
     await Promise.all([
-      check("Vault API", async () => {
-        const reply = await exchange(origin.vault + createSession, "Vault API", { address: origin.vaultAddress }, false);
-        if (![200, 400, 401, 403, 422].includes(reply.status)) throw new VaultError("The Agent Vault session API is unavailable at this URL.");
+      check("Vault URL", async () => {
+        const address = await pinPlainHttp(pins.vaultUrl, pins.allowPublicPlainHttp);
+        const reply = await exchange(pins.vaultUrl + createSession, "Vault URL", { address }, false);
+        if (![200, 400, 401, 403, 422].includes(reply.status)) {
+          throw new VaultError("The Agent Vault session API did not answer at the saved Vault URL.");
+        }
       }, "The Agent Vault session API answered."),
-      check("Proxy", async () => {
-        const reply = await exchange(origin.proxy + "/_agent-vault/ca", "Vault proxy", { address: origin.proxyAddress });
+      check("Proxy address", async () => {
+        const address = await pinPlainHttp(pins.proxyAddress, pins.allowPublicPlainHttp);
+        const reply = await exchange(pins.proxyAddress + "/_agent-vault/ca", "Proxy address", { address });
         const certificate = z.object({ certificate: z.string().min(1) }).safeParse(reply.data);
         if (!reply.ok || !certificate.success) {
           throw new VaultError("The proxy did not return a certificate. Check that the Agent Vault proxy is running.");
@@ -445,7 +458,7 @@ export class DeviceApprovals {
         let fingerprint: string;
         try { fingerprint = new X509Certificate(certificate.data.certificate).fingerprint256.toLowerCase().replace(/:/g, ""); }
         catch { throw new VaultError("The proxy certificate is invalid. Check the proxy address."); }
-        if (origin.pin && origin.pin !== fingerprint) {
+        if (pins.caFingerprint && pins.caFingerprint !== fingerprint) {
           throw new VaultError("The proxy certificate differs from the saved fingerprint. Check the proxy and its fingerprint in Vault.");
         }
       }, "The proxy returned a certificate. It will be verified during approval."),
@@ -481,7 +494,16 @@ async function mintSession(site: Endpoints, pins: Pins, bundle: string, jwt: str
     const parsed = z.object({ session: z.object({ token: z.string(), createdAt: z.string(), expiresAt: z.string().nullable(),
       accessBundle: z.object({ name: z.string() }).nullable() }) }).safeParse(response.data);
     if (!response.ok || !parsed.success) {
-      throw new VaultError("Vault did not create an Agent Vault session. Check the project and the identity's bundle grant.");
+      const problem = z.object({ error: z.string().max(120) }).safeParse(response.data);
+      const code = problem.success ? problem.data.error : "";
+      const grantHelp = "In Vault, open Access bundles → Options → Manage access.";
+      if (code === "ProjectMembershipNotFound") {
+        throw new VaultError(`Vault refused “${bundle}”. Add the machine identity as a Member of the Agent Vault project. ${grantHelp}`);
+      }
+      if (code === "AccessBundleNotGranted") {
+        throw new VaultError(`“${bundle}” is unavailable to this identity. Check the exact name and grant the identity access. ${grantHelp}`);
+      }
+      throw new VaultError(`Vault did not create a session for “${bundle}”. Check the project membership, bundle name and identity grant. ${grantHelp}`);
     }
     const session = parsed.data.session;
     const issued = parsePaste(session.token);

@@ -75,7 +75,14 @@ were not tested. The token approval path does not require an OIDC provider.
    **Issuer**, including the trailing slash if the token uses one. Set
    **Audiences** to the client ID and **Subject** to the approver's stable
    signed `sub`. Leave additional **Claims** empty for that single-subject
-   setup. Infisical needs network access to the provider's discovery and keys.
+   setup. Discovery and signing keys must be reachable **from Infisical**.
+   Use an address Infisical can resolve and reach. For example, set **OIDC
+   Discovery URL** to
+   `https://identity.internal.example.com/application/o/vault-approval`
+   and **Issuer** to the exact
+   `https://id.example.com/application/o/vault-approval/` published by that
+   discovery document. A localhost URL would point to Infisical's own host
+   or container and may be rejected by its network policy.
 2. Set **Access Token TTL** and **Access Token Max TTL** to 300 seconds, and
    **Access Token Max Number of Uses** to 1. Limit **Access Token Trusted IPs**
    to the daemon where appropriate.
@@ -92,12 +99,13 @@ were not tested. The token approval path does not require an OIDC provider.
 1. In the plugin's **Connection** settings, expand **Passkey settings**. Enter
    issuer, client ID, project ID, identity ID, default bundle and any other
    allowed bundles. Save the settings.
-2. Check the addresses, identity, bundles and duration against your provider
+2. Select **Test connection** before locking. It checks the provider, Vault
+   URL and proxy address without sending credentials. Check the addresses,
+   identity, bundles and duration against your provider
    and Vault. Select **Lock these settings**. Before the first lock, anyone
    with daemon access can lock other values. Administrators can pre-provision
    the file before exposing the daemon to other clients.
-3. Select **Test connection**. It checks the lock, discovery, Vault, and proxy
-   separately. Approve a short test workspace session to verify the identity
+3. Approve a short test workspace session to verify the identity
    and bundle grant. The panel shows the requested bundle and duration first.
 
 ## Pre-provision the lock

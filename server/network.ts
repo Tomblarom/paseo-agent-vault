@@ -102,7 +102,7 @@ function fingerprint(input: string): string {
   return input.trim().replace(/^sha256:/i, "").replace(/:/g, "").toLowerCase();
 }
 
-async function pinPlainHttp(origin: string, allowPublic: boolean): Promise<string | undefined> {
+export async function pinPlainHttp(origin: string, allowPublic: boolean): Promise<string | undefined> {
   const url = new URL(origin);
   if (url.protocol !== "http:") return undefined;
   const host = normalizedIp(url.hostname);

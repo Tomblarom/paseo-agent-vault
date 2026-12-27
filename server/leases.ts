@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { PluginHandlerContext, PluginServerContext, PluginSettingsState } from "@getpaseo/plugin/server";
 import type { ProxyAgent } from "undici";
 import { minute, settings, type LeaseView, type LeaseResult } from "../shared/contracts";
@@ -37,6 +37,7 @@ export class Leases {
   private cutoff = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
   private recoveryFailed = false;
   private approvals = new Map<string, symbol>();
+  private overLimit = new Map<string, { until: number; message: string }>();
   private validating = new Set<string>();
   private revoking = new Map<string, symbol>();
   private activityRevision = 0;
@@ -128,10 +129,10 @@ export class Leases {
     }
   }
 
-  private notify(workspaceId: string, title: string, body: string, key?: string) {
+  private notify(workspaceId: string, title: string, body: string, key?: string, requestId?: string) {
     return this.notifications.send({
       title, body, open: { type: "workspace", workspaceId },
-      data: { workspaceId },
+      data: { workspaceId, ...(requestId ? { requestId } : {}) },
       ...(key ? { key } : {}),
     });
   }
@@ -145,7 +146,7 @@ export class Leases {
 
   requestDevice(workspaceId: string, workspaceName: string, bundle: string, approvalMinutes: number, id: string) {
     return this.notify(workspaceId, "Agent Vault approval requested",
-      `${workspaceName} · ${bundle} · ${formatDuration(approvalMinutes)}`, "vault-device-" + id);
+      `${workspaceName} · ${bundle} · ${formatDuration(approvalMinutes)}`, "vault-device-" + id, id);
   }
 
   view(workspaceId: string): LeaseView {
@@ -209,6 +210,10 @@ export class Leases {
         const pinned = typeof trusted?.site === "function" ? await trusted.site() : trusted?.site;
         const site = pinned ?? await this.network.bindEndpoints(config.values);
         if (!current()) throw new VaultError("Approval was canceled or settings changed.");
+        const rejectionKey = createHash("sha256").update(workspaceId).update("\0")
+          .update(site.vault).update("\0").update(token).digest("hex");
+        const previous = this.overLimit.get(rejectionKey);
+        if (previous && previous.until > Date.now()) throw new VaultError(previous.message);
         const discovery = await this.network.discover(site, token);
         if (!discovery || discovery.expiresAt <= Date.now()) {
           throw new VaultError("This Vault session is expired, revoked or invalid.");
@@ -237,9 +242,12 @@ export class Leases {
           await this.endPending(lease, true);
           const maximum = formatDuration(maximumMinutes);
           const revoked = !this.state.pending.some(item => item.id === lease.id);
-          throw new VaultError(`The session exceeds the ${maximum} maximum. ${revoked
+          const message = `The session exceeds the ${maximum} maximum. ${revoked
             ? "Vault revoked it. Create a shorter session."
-            : "Revocation is pending. Revoke the session in Vault if it remains active."}`);
+            : "Revocation is pending. Revoke the session in Vault if it remains active."}`;
+          this.overLimit.set(rejectionKey, { until: Date.now() + 5 * minute, message });
+          if (this.overLimit.size > 200) this.overLimit.delete(this.overLimit.keys().next().value!);
+          throw new VaultError(message);
         }
         if (trusted?.bundle && discovery.bundle !== trusted.bundle) {
           throw new VaultError("Vault returned a different access bundle. The session was rejected.");

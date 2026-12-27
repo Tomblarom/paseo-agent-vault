@@ -208,6 +208,7 @@ test("refuses and revokes over-long and unlimited pasted sessions", async t => {
     assert.equal(result.ok, false);
     if (!result.ok) assert.match(result.message, /7 h maximum. Vault revoked it/);
     assert.equal(fixtureState.revoked.has(token), true);
+    assert.deepEqual(await leases.approve("workspace", "sample", token), result);
     assert.throws(() => leases.getAccess("workspace"));
   }
 });

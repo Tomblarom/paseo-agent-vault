@@ -122,9 +122,11 @@ function Form({ revision, hostId, values, saving, error, save, color }: {
             {values.allowedBundles.length > 0 && <Text style={{ color }}>{t("otherBundles")}: {values.allowedBundles.join(", ")}</Text>}
           </> : <Text style={{ color }}>{t("lockTokenOnly")}</Text>}
           <SettingsAction label={t("lockFirstWarning")} actionLabel={t("lockConfirm")}
-            disabled={locking || saving || trust.data?.revision !== revision}
+            disabled={locking || saving || testing || checks.some(check => !check.ok) || trust.data?.revision !== revision}
             onPress={() => void lockSettings()} />
         </>}
+        {lockState === "unlocked" && checks.some(check => !check.ok) &&
+          <Text accessibilityRole="alert" style={{ color }}>{t("lockConnectionFailed")}</Text>}
         {lockMessage && <Text accessibilityRole="alert" style={{ color }}>{lockMessage}</Text>}
         <SettingsAction label={t("testHint")} actionLabel={testing ? t("testing") : t("test")} disabled={testing || saving}
           onPress={() => {

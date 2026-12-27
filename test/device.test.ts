@@ -21,6 +21,7 @@ async function setup(t: TestContext) {
   let disclosures = 0;
   let providerStarts = 0;
   let pasteInProgress = false;
+  let probes = 0;
   const minted: { accessBundle: string; ttl: string }[] = [];
   const installed: string[] = [];
   const fixtures = createServer(async (req, res) => {
@@ -34,6 +35,12 @@ async function setup(t: TestContext) {
       token_endpoint: origin + "/token",
       jwks_uri: origin + "/keys",
     });
+    if (req.url === "/keys") return respond(200, { keys: [{ kty: "RSA" }] });
+    if (req.method === "GET" && ["/api/v1/agent-vault/sessions", "/_agent-vault/ca"].includes(req.url ?? "")) {
+      probes++;
+      if (req.headers.authorization || body) disclosures++;
+      return req.url === "/_agent-vault/ca" ? respond(503, {}) : respond(401, {});
+    }
     if (req.url === "/device") {
       providerStarts++;
       if (new URLSearchParams(body).get("scope") !== "openid") disclosures++;
@@ -85,6 +92,7 @@ async function setup(t: TestContext) {
   let hostPins: unknown = pins;
   const leases = {
     approvalInProgress() { return pasteInProgress; },
+    view() { return { phase: "unapproved" }; },
     async approvalPins() { return hostPins; },
     async approve(_workspace: string, _revision: string, token: string, trusted: { bundle: string }) {
       if (token !== sessionMarker) disclosures++;
@@ -102,7 +110,7 @@ async function setup(t: TestContext) {
     setMode: (next: typeof mode) => { mode = next; }, setWindow: (next: number) => { window = next; },
     setPasteInProgress: (next: boolean) => { pasteInProgress = next; },
     setHostPins: (next: unknown) => { hostPins = next; },
-    providerStarts: () => providerStarts,
+    providerStarts: () => providerStarts, probes: () => probes,
     safe: (value: unknown) => !JSON.stringify(value).includes(marker) && !JSON.stringify(value).includes(sessionMarker),
     errors: () => disclosures,
   };
@@ -122,6 +130,8 @@ test("keeps the original request and mints exactly the requested bundle with the
   assert.equal(a.bundle, "read");
   assert.equal(a.status, "ready");
   assert.equal(a.code, "ABCD-EFGH");
+  const automatic = await f.devices.start(workspaceId, "Fixture", undefined, undefined, false, true);
+  assert.deepEqual(automatic, a);
   const second = await f.devices.start(workspaceId, "Fixture", "manage", "Another reason");
   assert.equal(second.bundle, "read");
   assert.equal(second.reason, a.reason);
@@ -148,7 +158,7 @@ test("rejects unlisted bundles and altered settings before contacting the provid
   assert.match(result.message ?? "", /do not match/);
   assert.equal(f.providerStarts(), 0);
   assert.equal(f.minted.length, 0);
-  assert.deepEqual((await f.devices.test()).map(step => step.step), ["Host trust"]);
+  assert.deepEqual((await f.devices.test()).map(step => step.step), ["Host lock"]);
 });
 
 test("drops denied, wrong, canceled, expired and stopped requests without minting", async t => {
@@ -190,4 +200,16 @@ test("requires host pins for paste even when passkey setup is empty", async t =>
     status: "ready", revision: "changed", values: settings.schema.parse({ ...addresses, vaultUrl: "https://vault.example.com" }),
   });
   await assert.rejects(f.devices.pasteSite(), /do not match/);
+});
+
+
+test("connection checks before locking send no credentials and name an unreachable field", async t => {
+  const f = await setup(t);
+  f.setHostPins(undefined);
+  const results = await f.devices.test();
+  assert.ok(results.some(result => result.step === "Address format" && result.ok));
+  assert.ok(results.some(result => result.step === "Vault URL" && result.ok));
+  assert.ok(results.some(result => result.step === "Proxy address" && !result.ok));
+  assert.equal(f.probes(), 2);
+  assert.equal(f.errors(), 0);
 });

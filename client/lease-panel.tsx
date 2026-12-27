@@ -1,6 +1,7 @@
 import { openExternalUrl, useRpc, useTranslation, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { approveLease, cancelDevice, getDevice, getLease, getLock, revokeLease, startDevice, type LeaseResult } from "../shared/contracts";
 import { formatDuration } from "../shared/duration";
@@ -17,7 +18,9 @@ function remaining(deadline: number): string {
   return seconds < 60 ? seconds + " s" : formatDuration(Math.ceil(seconds / 60));
 }
 
-export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspacePanelProps) {
+export const panelParams = z.object({ notification: z.string().optional(), requestId: z.string().optional() });
+
+export function LeasePanel({ workspaceId, host, theme, layout, params, revision }: PluginWorkspacePanelProps<z.output<typeof panelParams>>) {
   const { t } = useTranslation(messages);
   const status = useRpc(getLease);
   const getApproval = useRpc(getDevice);
@@ -27,13 +30,17 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
   const approve = useRpc(approveLease);
   const revoke = useRpc(revokeLease);
   const [message, setMessage] = useState("");
+  const [autoStarting, setAutoStarting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hasPaste, setHasPaste] = useState(false);
   const [clipboardReady, setClipboardReady] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
   const [selectedBundle, setSelectedBundle] = useState<string>();
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [manualRevision, setManualRevision] = useState<number>();
   const token = useRef("");
+  const submitting = useRef(false);
+  const prepared = useRef<string | undefined>(undefined);
   const input = useRef<TextInput>(null);
   const query = useQuery({
     queryKey: ["agent-vault", "lease", host.id, workspaceId],
@@ -78,10 +85,11 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
   };
 
   const submit = () => {
-    if (!state?.revision) return;
+    if (!state?.revision || submitting.current || !token.current.trim()) return;
+    submitting.current = true;
     const paste = token.current;
     clearPaste();
-    void run(() => approve({ workspaceId, revision: state.revision!, paste }));
+    void run(() => approve({ workspaceId, revision: state.revision!, paste })).finally(() => { submitting.current = false; });
   };
 
   const clipboard = async () => {
@@ -104,6 +112,8 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
     void openExternalUrl(url).catch(() => setMessage(t("openFailed")));
   };
   const manageRequest = (operation: "start" | "cancel") => {
+    if (operation === "start") setManualRevision(revision);
+    prepared.current = host.id + ":" + workspaceId;
     setMessage("");
     void (operation === "start" ? start({ workspaceId,
       bundle: device?.choices.includes(selectedBundle ?? "") ? selectedBundle : undefined })
@@ -115,6 +125,17 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
   const pending = device && ["starting", "ready", "checking"].includes(device.status);
   const lockState = trust.data?.status;
   const canPaste = Boolean(state?.vaultOrigin && state.proxyOrigin && state.revision && !pending && lockState === "locked");
+  useEffect(() => {
+    const key = host.id + ":" + workspaceId;
+    if (params.notification || prepared.current === key || showPaste || lockState !== "locked" ||
+        state?.phase !== "unapproved" || device?.status !== "idle" || device.bundle) return;
+    prepared.current = key;
+    setAutoStarting(true);
+    void start({ workspaceId, ifIdle: true }).then(() => approval.refetch())
+      .catch(() => setMessage(t("actionFailed"))).finally(() => setAutoStarting(false));
+  }, [host.id, workspaceId, params.notification, lockState, state?.phase, device?.status, device?.bundle, showPaste, start, approval, t]);
+
+  const staleNotice = Boolean(params.requestId && device && params.requestId !== device.requestId && manualRevision !== revision);
 
   return (
     <ScrollView testID="agent-vault-panel" style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
@@ -151,11 +172,14 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
             {t("duration", { time: formatDuration(device.approvalMinutes) })}
           </Text>}
           {device.reason && <Text style={{ color }}>{t("reason", { reason: device.reason })}</Text>}
-          {device.status === "starting" && <Text style={{ color }}>{t("opening")}</Text>}
+          {(device.status === "starting" || autoStarting && device.status === "idle") && <Text style={{ color }}>{t("opening")}</Text>}
           {device.status === "checking" && <Text style={{ color }}>{t("minting")}</Text>}
-          {device.status === "ready" && device.verificationUrl && <>
-            <Text selectable style={{ color, fontSize: 32, fontWeight: "700" }}>{device.code}</Text>
-            {button(t("passkey"), () => open(device.verificationUrl!))}
+          {staleNotice && <Text accessibilityRole="alert" style={{ color }}>{t("staleNotice")}</Text>}
+          {device.status === "ready" && device.verificationUrl && !staleNotice && <>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+              <Text selectable style={{ color, fontSize: 32, fontWeight: "700" }}>{device.code}</Text>
+              {button(t("passkey"), () => open(device.verificationUrl!))}
+            </View>
             <Text style={{ color }}>{t("compare")}</Text>
             {!device.codePrefilled && <Text style={{ color }}>{t("enterCode")}</Text>}
             {device.expiresAt !== null && <Text style={{ color }}>{t("expires", { time: remaining(device.expiresAt) })}</Text>}
@@ -165,8 +189,9 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
             {device.choices.map(name => button(name, () => setSelectedBundle(name), false,
               name !== (device.choices.includes(selectedBundle ?? "") ? selectedBundle : device.choices[0])))}
           </View>}
-          {pending ? button(t("cancel"), () => manageRequest("cancel"), false, true)
-            : button(t("prepare"), () => manageRequest("start"), lockState !== "locked", true)}
+          {pending ? !staleNotice && button(t("cancel"), () => manageRequest("cancel"), false, true)
+            : !autoStarting && (params.notification || prepared.current === host.id + ":" + workspaceId || state.phase !== "unapproved" || device.status !== "idle")
+              && button(t("prepare"), () => manageRequest("start"), lockState !== "locked", true)}
         </View>}
         <View style={card}>
           {button(showPaste ? t("closePaste") : t("pasteOption"), () => {
@@ -178,6 +203,7 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
               ? <Text style={{ color }}>{t("destination", { vault: state.vaultOrigin, proxy: state.proxyOrigin })}</Text>
               : <Text style={{ color }}>{t("unavailableSetup")}</Text>}
             <Text style={{ color }}>{t("tokenHint")}</Text>
+            {pending && <Text style={{ color }}>{t("cancelBeforePaste")}</Text>}
             <Text style={{ color }}>{t("durationHint", { time: formatDuration(state.approvalMinutes + state.graceMinutes) })}</Text>
             {state.vaultOrigin && button(t("openVault"), () => open(state.vaultOrigin!), false, true)}
             <TextInput ref={input} accessibilityLabel={t("tokenInput")}
@@ -192,10 +218,11 @@ export function LeasePanel({ workspaceId, host, theme, layout }: PluginWorkspace
               style={{ color, padding: 10, borderWidth: 1, borderColor: theme.colors.accent, borderRadius: 8 }} />
             {canPasteFromClipboard() && button(t("paste"), () => void clipboard(), !canPaste, true)}
             {button(t(state.softAt === null ? "approveToken" : "replaceToken"), submit, !hasPaste || !canPaste)}
+            {message && <Text accessibilityRole="alert" style={{ color }}>{message}</Text>}
           </>}
         </View>
       </>}
-      {message && <Text accessibilityLiveRegion="polite" style={{ color }}>{message}</Text>}
+      {message && !showPaste && <Text accessibilityLiveRegion="polite" style={{ color }}>{message}</Text>}
     </ScrollView>
   );
 }

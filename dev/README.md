@@ -92,9 +92,9 @@ Verify the isolated home and listener as above. Open the Paseo web app
 at `http://127.0.0.1:46729` in a fresh browser profile. Install the plugin
 through Settings, or use `dev/paseo plugin install "$PWD"` for this checkout.
 Allow it in the browser when prompted. The daemon starts without a model
-provider login. Use a disposable workspace and the manual **Prepare passkey
-approval** button to test both the code and the selected bundle without a
-model-provider account.
+provider login. Open the Agent Vault panel in a disposable workspace. It prepares the
+default bundle automatically, so you can test the code and the **Approve**
+button without a model-provider account.
 
 Create the sample project, a bundle for its service, and a proxy as above.
 Create a synthetic Authentik administrator at

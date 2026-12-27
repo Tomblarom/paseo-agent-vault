@@ -8,37 +8,40 @@ and agents keep running when access changes.
 
 1. Open **Agent Vault** in your Infisical account and create a project. Add a
    service, put it in an access bundle, and create a proxy with **Service hosts
-   only**. Run the proxy using the command in Vault. Copy its address and its
-   SHA-256 CA fingerprint from **Proxies**. [Infisical quickstart](https://infisical.com/docs/documentation/platform/agent-vault/quickstart)
+   only**. Run the proxy using the command in Vault. Copy its SHA-256 CA
+   fingerprint from **Proxies**. [Infisical quickstart](https://infisical.com/docs/documentation/platform/agent-vault/quickstart)
 2. In Paseo 0.22.4 or newer, open **Settings → Plugins**, install
    `github:Tomblarom/paseo-agent-vault`, and allow the plugin on your device
    when prompted. Git installation requires npm and Node.js 22.19 or newer.
    Enable Paseo agent tools for the providers that will use Vault.
 3. In the plugin's **Connection** settings, enter your Infisical origin and
-   the proxy address. Expand **Advanced settings** to enter the proxy CA
-   fingerprint you copied from Vault. If you want passkey approval, follow the
+   the proxy host and port reachable from the Paseo daemon. Expand
+   **Advanced settings** to enter the proxy CA fingerprint you copied from Vault. If you want passkey approval, follow the
    [provider and Vault setup](docs/passkey-setup.md) and enter the passkey values
-   before locking. Save, check the values under **Review these saved settings
-   before locking**, and select **Lock these settings**. Then select
-   **Test connection**.
+   before locking. Save and select **Test connection**. It checks reachability
+   without sending credentials. When it passes, review the saved values and
+   select **Lock these settings**.
    Infisical Cloud origins are `https://app.infisical.com` (US) and
    `https://eu.infisical.com` (EU). For self-hosted Infisical use your server's
    HTTPS origin. The proxy has its own address. [Infisical API origins](https://infisical.com/docs/api-reference/overview/introduction)
-4. Open the Agent Vault panel in your workspace. Approve with a passkey, or
+4. Open your workspace and tap the **Agent Vault shield** in the header.
+   On a phone you can also open the workspace menu, tap Search, search for
+   **Agent Vault**, and tap **Open Agent Vault**. Approve with a passkey or
    expand **Use a session token** below the workspace status. The plugin
    runs independently of the optional session guard.
 
 ## Daily use
 
 Open the Agent Vault approval from the workspace notification, check the
-requested bundle, and select **Approve with a passkey**. Confirm the
+requested bundle, and tap **Approve** beside the code. Confirm the
 provider's passkey prompt to grant access, or select **Revoke** in the panel
 to end access early.
 
 ## Session-token fallback
 
-For token approval, select **Open Vault**, open your project's **Sessions**
-page, and create a finite session for the bundle you want. Choose a lifetime
+For token approval, select **Open Vault** and open your project. Choose
+**My Resources → Services → Create session → Your own sandbox → Create now**
+and select the services you want. Choose a lifetime
 no longer than the maximum shown in the panel, then copy and paste the token
 or copied command into the masked field. Use **Paste from clipboard** on
 supported browsers or the normal Paste command in the field.
@@ -83,8 +86,7 @@ automatically through Infisical's undocumented
 `/api/v1/agent-vault/session/proxy-ca-fingerprints` CLI route, checked on
 v0.167.31. Providing the fingerprint from Vault uses the documented proxy
 certificate and skips that route. **Open Vault** opens the documented
-Infisical origin because the project Sessions web route has no documented
-stable URL. [Interface audit](docs/interface-audit.md)
+Infisical origin because the project web route has no documented stable URL. [Interface audit](docs/interface-audit.md)
 
 Self-hosted Infisical v0.167.31 worked without a license in the disposable
 fixture. Infisical Cloud endpoints are documented. Cloud account, plan,

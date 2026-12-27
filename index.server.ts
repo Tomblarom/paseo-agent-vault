@@ -192,10 +192,10 @@ export default function activate(server: PluginServerContext) {
     return leases.revoke(workspaceId);
   });
   server.handle(getDevice, ({ workspaceId }) => devices.view(workspaceId));
-  server.handle(startDevice, async ({ workspaceId, bundle }, { paseo }) => {
+  server.handle(startDevice, async ({ workspaceId, bundle, ifIdle }, { paseo }) => {
     leases.setPaseo(paseo);
     const workspace = await paseo.workspaces.ref(workspaceId).refresh().catch(() => undefined);
-    return workspace && !workspace.archivingAt ? devices.start(workspaceId, workspace.name, bundle) : devices.cancel(workspaceId);
+    return workspace && !workspace.archivingAt ? devices.start(workspaceId, workspace.name, bundle, undefined, false, ifIdle) : devices.cancel(workspaceId);
   });
   server.handle(cancelDevice, ({ workspaceId }) => devices.cancel(workspaceId));
   server.handle(testConnection, () => devices.test());
