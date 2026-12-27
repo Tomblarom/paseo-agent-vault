@@ -10,10 +10,27 @@ and agents keep running when access changes.
    service, put it in an access bundle, and create a proxy with **Service hosts
    only**. Run the proxy using the command in Vault. Copy its SHA-256 CA
    fingerprint from **Proxies**. [Infisical quickstart](https://infisical.com/docs/documentation/platform/agent-vault/quickstart)
-2. In Paseo 0.22.4 or newer, open **Settings → Plugins**, install
-   `github:Tomblarom/paseo-agent-vault`, and allow the plugin on your device
-   when prompted. Git installation requires npm and Node.js 22.19 or newer.
-   Enable Paseo agent tools for the providers that will use Vault.
+2. On the Paseo host, install or update the Git plugin to v0.2.0. Git
+   installation requires Paseo 0.22.4 or newer, npm and Node.js 22.19 or newer.
+   Allow the plugin on your device when prompted and enable Paseo agent tools
+   for the providers that will use Vault.
+
+   Fresh install
+
+   ```bash
+   clear
+   paseo plugin install git:Tomblarom/paseo-agent-vault --ref v0.2.0
+   ```
+
+   Update a v0.1.0 Git installation
+
+   ```bash
+   clear
+   paseo plugin update agent-vault --ref v0.2.0
+   ```
+
+   Registry installations follow the registry's approved version.
+
 3. In the plugin's **Connection** settings, enter your Infisical origin and
    the proxy host and port reachable from the Paseo daemon. Expand
    **Advanced settings** to enter the proxy CA fingerprint you copied from Vault. If you want passkey approval, follow the
@@ -56,9 +73,10 @@ uses the remaining time. Create tokens with an original lifetime at or below
 the limit in Vault. You can renew with another approval. New approvals allow
 at most two hours of configured grace.
 
-## Security and deployment limits
+## What this plugin does not protect against
 
-Authentik does not show the comparison code on its confirmation page.
+Passkey approval relies on the provider requiring a fresh passkey for each
+request. Authentik does not show the comparison code on its confirmation page.
 Approve only what you just opened from the Agent Vault page. Never use an
 approval link from a chat. If your provider does display the code, compare
 it with the large code next to the button.
@@ -80,10 +98,12 @@ Upgrading from v0.1.0 preserves active leases. Select **Lock these settings**
 once before the next approval, including token paste. Processes under the
 daemon's OS user can read or change private plugin files. Optional
 Bubblewrap masks that directory for new child processes when it can start.
-Give agents restricted permissions independent of the plugin if they can
-manage plugins or run commands as the daemon user. Keep this plugin optional
+Daemon access that can manage plugins or run commands as the daemon user
+has authority beyond the settings lock. Restrict those permissions separately. Keep this plugin optional
 in Paseo. Use HTTPS or an encrypted tunnel for every credential-bearing hop.
-Tool results can appear in agent history and reach the model provider.
+For a pasted token, Vault exposes only the remaining lifetime, so the plugin
+cannot verify the original lifetime. Tool results can appear in agent
+history and reach the model provider.
 
 Paseo 0.22.4 uses the plugin subprocess's inherited `PASEO_HOME` because
 `server.dataDir` was not yet released. The paste workflow can verify a proxy
