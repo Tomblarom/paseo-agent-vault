@@ -296,3 +296,38 @@ session active, and reported each new session once across repeated scans.
 With an unreadable receipt volume it still revoked an eight-hour session
 and withheld alerts and the heartbeat. A separate rejected live session
 list request also produced no success heartbeat.
+
+## 2026-12-27 v0.2.2 publication and registry verification
+
+The public [v0.2.2 release](https://github.com/Tomblarom/paseo-agent-vault/releases/tag/v0.2.2)
+pins commit `35d2b7dfc64aaa304469bd343cbdbe10e5bfeb62`. Before tagging, that
+exact commit passed a managed Git install on an isolated Paseo 0.22.4
+daemon from a fresh local Git clone, a clean `npm ci`, typecheck, 35 plugin
+tests, seven guard tests, and a guard container build. The lockfile differs
+from v0.2.0 only in the two root package version fields. The production-only
+npm audit reported zero advisories.
+
+- On a separate fresh isolated daemon, the public-tag managed installation
+  passed its build and reported the exact commit running. A five-minute
+  pasted token activated a lease. A real Codex agent made a protected HTTPS
+  tool call, and Vault confirmed revocation.
+- The Authentik passkey retry recorded one virtual WebAuthn assertion, but
+  the request expired without creating a v0.2.2 lease. The successful
+  end-to-end passkey check against the public v0.2.0 tag is recorded above.
+- The guard built from the public v0.2.2 Git context, started, and delivered
+  session notices and heartbeats against the disposable Vault. Those
+  notices covered existing watched sessions in the fixture. The separate
+  pre-tag container test above covered fresh issuance, revocation and
+  unhealthy receipt storage.
+- GitHub rendered the tagged README. Its published icon and three
+  screenshots matched the inspected files byte for byte.
+- The registry bot opened [review PR 7508](https://github.com/getpaseo/plugins/pull/7508)
+  from [submission 7507](https://github.com/getpaseo/plugins/issues/7507).
+  The review merged and the bot confirmed approval. The previous registry
+  PR links to the new submission.
+- The v0.2.0 and v0.2.1 tags were preserved. Their GitHub release notes
+  describe the respective guard and installation faults and direct users
+  to v0.2.2.
+
+Native push notification tapping on a physical phone and Infisical Cloud
+account behavior remain unverified.

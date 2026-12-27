@@ -1,6 +1,6 @@
 # Roadmap
 
-## v0.2.0 and v0.2.1: approve with a passkey
+## v0.2.2: approve with a passkey
 
 Maintainer request of 2026-12-26: pasting a session token is too cumbersome and unsafe for daily use. Target: tap the notification, approve, confirm the passkey. At most three actions on a phone, no token, no copying, no lifetime choice. Pasting stays as a collapsed fallback.
 
@@ -17,9 +17,12 @@ The [interface audit](docs/interface-audit.md) includes draft upstream proposals
 - [x] Record independent review findings and fixes in [Security review](docs/security-review.md).
 - [x] Record the trust limits accepted for release.
 - [x] Correct session-guard scanning and verify the actual process and container.
-- [ ] Verify native phone notifications and passkey prompts on a physical phone.
+- [x] Publish [v0.2.2](https://github.com/Tomblarom/paseo-agent-vault/releases/tag/v0.2.2) and verify the managed install from the public tag.
+- [x] Update the existing [Paseo registry listing](https://github.com/getpaseo/plugins/pull/7508) to v0.2.2.
+- [ ] Verify a native push notification tap on a physical phone.
+- [ ] Test with an Infisical Cloud account.
 - [x] Audit the plugin's Paseo and Infisical interfaces against public documentation. Record the compatibility baseline and draft upstream proposals.
-- [x] A fresh operator completed both self-hosted approval paths using only the README and UI. Cloud setup is documented and account tests remain unverified.
+- [x] A fresh operator completed both self-hosted approval paths using only the README and UI. Cloud setup is documented.
 - [x] Verify Keycloak as a second device-flow provider and document the public Microsoft Entra option and its untested limits.
 - [x] Support Vault navigation, browser clipboard paste and native OS Paste. Reject and self-revoke over-long new sessions, and preserve existing lease deadlines during upgrades.
 - [x] Add and verify an independent optional watchdog with an Agent Vault Admin identity, a generic webhook, durable session receipts, and a heartbeat.
