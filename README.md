@@ -8,7 +8,8 @@ handing them the keys: you approve with a passkey, and the access ends by itself
 ![Demo: an agent asks for access, the request is approved with a passkey, the agent answers, the access expires and the next call is refused.](docs/media/demo.gif)
 
 <sub>Recorded with sample data and a scripted demo agent. Waiting times are cut,
-and the expiry is a time-lapse of a 20-minute window (the default is 5 hours).
+and the expiry is a time-lapse of a 20-minute window and its 30-minute grace
+(the defaults are 5 and 2 hours).
 [Watch as MP4](docs/media/demo.mp4)</sub>
 
 ## How it works
@@ -17,8 +18,9 @@ and the expiry is a time-lapse of a 20-minute window (the default is 5 hours).
 2. **You approve with a passkey.** In the workspace panel, on desktop or phone.
 3. **The agent works.** Its requests go through Infisical's proxy, which adds the
    service credential. The agent gets the results, not the key.
-4. **Access ends by itself.** After 5 hours by default. Work that is already
-   running can finish for up to 2 more hours, and you can revoke earlier.
+4. **Access ends by itself.** After 5 hours by default. While agents are still
+   working, or Paseo cannot tell, it lasts up to 2 more hours. You can revoke
+   earlier.
 
 No agent is restarted when access is approved, renewed, revoked or expires.
 
@@ -99,6 +101,12 @@ limit. Vault's session discovery API reports the expiry, so the paste check
 uses the remaining time. Create tokens with an original lifetime at or below
 the limit in Vault. You can renew with another approval. New approvals allow
 at most two hours of configured grace.
+
+At the end of the window the plugin withdraws access as soon as no agent in the
+workspace is running, has background work or has a protected call in flight. If
+Paseo reports nothing about an agent's background work, the plugin cannot tell
+and keeps access until the grace period is over. The scripted demo agent is such
+a case, so plan with the window plus the grace as the longest access time.
 
 ## What this plugin does not protect against
 

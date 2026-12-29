@@ -9,8 +9,8 @@ ends by itself.
 2. You approve it with a passkey in the workspace panel, on desktop or phone.
 3. The agent's requests go through Infisical's proxy, which adds the service
    credential.
-4. Access ends after 5 hours by default. Running work can finish for up to 2 more
-   hours. You can renew or revoke at any time.
+4. Access ends after 5 hours by default. While agents are still working, or Paseo
+   cannot tell, it lasts up to 2 more hours. You can renew or revoke at any time.
 
 No agent is restarted when access changes.
 
