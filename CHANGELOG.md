@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- Redesign the workspace panel: one status card with icon, colour, time left and granted services, a request card with a single **Approve with passkey** button, errors with **Try again**, **Revoke** marked as a dangerous action and a collapsed token input.
 - A successful approval request and a status check without access are normal tool results, so chats no longer show them as failed calls. Failed requests, blocked or unreachable Vault and every refusal from the HTTP and MCP tools stay errors.
-- Redesign the workspace panel: one status card, a single passkey button and errors with **Try again**.
 - Log unexpected server errors to the plugin log with a redacted message.
+- Inset the plain text rows on the settings screen.
+- New listing pictures, a demo and a shorter README.
 
 ## 0.2.3
 

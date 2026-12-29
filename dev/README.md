@@ -93,7 +93,7 @@ at `http://127.0.0.1:46729` in a fresh browser profile. Install the plugin
 through Settings, or use `dev/paseo plugin install "$PWD"` for this checkout.
 Allow it in the browser when prompted. The daemon starts without a model
 provider login. Open the Agent Vault panel in a disposable workspace. It prepares the
-default bundle automatically, so you can test the code and the **Approve**
+default bundle automatically, so you can test the code and the **Approve with passkey**
 button without a model-provider account.
 
 Create the sample project, a bundle for its service, and a proxy as above.
