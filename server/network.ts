@@ -50,6 +50,31 @@ export function redact(text: string, token?: string): string {
   return safe;
 }
 
+const logSecrets = [
+  credentialPattern,
+  /\beyJ[\w-]*\.[\w-]*(?:\.[\w-]*)?/g,
+  /\b(?:Bearer|Basic)\s+[^\s"']+/gi,
+  /(?<=\/\/)[^\s/@"']+@/g,
+  /(?<=[?#])[^\s"']+/g,
+  /[A-Za-z0-9_+/=-]{24,}/g,
+];
+
+/** One scrubbed log line for a failure the plugin did not expect. A VaultError is already reported. */
+export function logUnexpected(context: string, error: unknown): void {
+  if (error instanceof VaultError) return;
+  const scrub = (text: string) => logSecrets.reduce((safe, pattern) => safe.replace(pattern, "[redacted]"), text)
+    .replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 300);
+  if (!(error instanceof Error)) {
+    console.error(`[agent-vault] ${context}: non-Error ${typeof error}`);
+    return;
+  }
+  // Parser errors quote their input, so only their name is safe.
+  const message = error instanceof SyntaxError ? "" : scrub(error.message);
+  const code = (error.cause as { code?: unknown } | undefined)?.code;
+  console.error(`[agent-vault] ${context}: ${scrub(error.name)}${message ? ": " + message : ""}` +
+    (typeof code === "string" ? ` (cause ${scrub(code)})` : ""));
+}
+
 function proxyCredential(token: string): string {
   return Buffer.from("x-agent-vault:" + token).toString("base64");
 }

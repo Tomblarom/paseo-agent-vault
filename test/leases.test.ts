@@ -288,3 +288,17 @@ test("work that outlives a handler uses the durable client when Paseo has one", 
   await leases.refresh();
   assert.throws(() => leases.getAccess("workspace"));
 });
+
+test("a failure the plugin did not expect stays generic for the panel and reaches the log", async t => {
+  const state = await fixture(t);
+  const log = t.mock.method(console, "error", () => undefined);
+  const token = session();
+  const leases = await state.start();
+  state.setProxyCheck(async () => { throw new TypeError("proxy handshake broke for " + token); });
+  const result = await leases.approve("workspace", "sample", token);
+  assert.deepEqual(result, { ok: false,
+    message: "The Vault action could not be completed. Check the connection and try again." });
+  const lines = log.mock.calls.map(call => String(call.arguments[0]));
+  assert.ok(lines.includes("[agent-vault] Vault action: TypeError: proxy handshake broke for [redacted]"));
+  assert.ok(lines.every(line => !line.includes(token)));
+});

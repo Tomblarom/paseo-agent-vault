@@ -7,7 +7,7 @@ import {
 import { Isolation } from "./server/isolation";
 import { Leases } from "./server/leases";
 import { DeviceApprovals } from "./server/device";
-import { httpCall, httpTarget, mcpCall, redact, VaultError } from "./server/network";
+import { httpCall, httpTarget, logUnexpected, mcpCall, redact, VaultError } from "./server/network";
 
 const names = ["agent_vault_status", "agent_vault_http", "agent_vault_mcp"] as const;
 const instruction = "Use Agent Vault tools for protected services. Start with agent_vault_status. " +
@@ -73,6 +73,7 @@ export default function activate(server: PluginServerContext) {
             (services.length > 2048 ? " [response truncated]" : "") };
         } finally { access.finish(); }
       } catch (error) {
+        logUnexpected("status tool", error);
         return refusal(error instanceof VaultError ? error.message : "Agent Vault access is unavailable.");
       }
     },
@@ -107,6 +108,7 @@ export default function activate(server: PluginServerContext) {
           return result.ok ? { text: result.text } : refusal(result.text);
         } finally { access.finish(); }
       } catch (error) {
+        logUnexpected("HTTP tool", error);
         return refusal(error instanceof VaultError ? error.message : "The protected HTTP request failed or timed out.");
       }
     },
@@ -139,6 +141,7 @@ export default function activate(server: PluginServerContext) {
           return result.ok ? { text: result.text } : refusal(result.text);
         } finally { access.finish(); }
       } catch (error) {
+        logUnexpected("MCP tool", error);
         return refusal(error instanceof VaultError ? error.message : "The protected MCP request failed, timed out or exceeded the transport limit.");
       }
     },

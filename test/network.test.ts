@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { MockAgent, type ProxyAgent } from "undici";
-import { bindEndpoints, httpCall, httpTarget, mcpCall, parsePaste, privateAddress, publicOrigin, redact, type VaultService } from "../server/network";
+import { bindEndpoints, httpCall, httpTarget, logUnexpected, mcpCall, parsePaste, privateAddress, publicOrigin, redact, VaultError, type VaultService } from "../server/network";
 import { settings } from "../shared/contracts";
 
 const synthetic = ["agv", "_", "sample".repeat(5)].join("");
@@ -89,4 +89,27 @@ test("MCP uses the fixed endpoint, filters discovery, redacts output and termina
   assert.ok(output.ok && output.text.includes("[redacted]"));
   assert.ok(!output.text.includes(marker) && !output.text.includes("other"));
   mock.assertNoPendingInterceptors();
+});
+
+test("unexpected errors are logged by name with a scrubbed message", t => {
+  const log = t.mock.method(console, "error", () => undefined);
+  const line = () => String(log.mock.calls.at(-1)!.arguments[0]);
+  const jwt = ["eyJ" + randomBytes(9).toString("base64url"), randomBytes(12).toString("base64url"),
+    randomBytes(12).toString("base64url")].join(".");
+  const opaque = randomBytes(24).toString("base64url");
+  const shortSecret = randomBytes(6).toString("hex");
+  logUnexpected("Vault action", new TypeError(
+    `fetch ${synthetic} ${jwt} Bearer ${shortSecret} https://user:${shortSecret}@vault.example.com/x?code=${shortSecret}\n${opaque}`,
+    { cause: { code: "ECONNREFUSED" } }));
+  assert.match(line(), /^\[agent-vault\] Vault action: TypeError: fetch \[redacted\]/);
+  assert.match(line(), /vault\.example\.com\/x\?\[redacted\]/);
+  assert.match(line(), /\(cause ECONNREFUSED\)$/);
+  for (const secret of [synthetic, jwt, shortSecret, opaque, "\n"]) assert.ok(!line().includes(secret));
+  logUnexpected("Vault action", new SyntaxError(`Unexpected token, "${shortSecret}" is not valid JSON`));
+  assert.equal(line(), "[agent-vault] Vault action: SyntaxError");
+  logUnexpected("Vault action", synthetic);
+  assert.equal(line(), "[agent-vault] Vault action: non-Error string");
+  const calls = log.mock.callCount();
+  logUnexpected("Vault action", new VaultError("Already shown in the panel."));
+  assert.equal(log.mock.callCount(), calls);
 });

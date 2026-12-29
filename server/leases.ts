@@ -4,6 +4,7 @@ import type { ProxyAgent } from "undici";
 import { minute, settings, type LeaseView, type LeaseResult } from "../shared/contracts";
 import { Journal, type JournalState, type Lease, type Notice } from "./journal";
 import {
+  logUnexpected,
   bindEndpoints, discover, parsePaste, publicOrigin, redact, selfRevoke,
   transport, verifyProxy, VaultError, type Endpoints,
 } from "./network";
@@ -191,10 +192,13 @@ export class Leases {
   }
 
   private action(workspaceId: string, work: () => Promise<void>): Promise<LeaseResult> {
-    return work().then(() => ({ ok: true as const, view: this.view(workspaceId) })).catch(error => ({
-      ok: false as const,
-      message: error instanceof VaultError ? error.message : "The Vault action could not be completed. Check the connection and try again.",
-    }));
+    return work().then(() => ({ ok: true as const, view: this.view(workspaceId) })).catch(error => {
+      logUnexpected("Vault action", error);
+      return {
+        ok: false as const,
+        message: error instanceof VaultError ? error.message : "The Vault action could not be completed. Check the connection and try again.",
+      };
+    });
   }
 
   approve(workspaceId: string, revision: string, paste: string, trusted?: {
@@ -481,7 +485,8 @@ export class Leases {
         if (runtime) runtime.lastChecked = Date.now();
       });
       this.retry.delete(lease.id);
-    } catch {
+    } catch (error) {
+      logUnexpected("session check", error);
       this.closeRuntime(lease.id);
       this.scheduleRetry(lease.id);
     }

@@ -6,6 +6,7 @@ import { z } from "zod";
 import { bundleName, minute, settings, type DeviceView, type LockView, type VaultSettings } from "../shared/contracts";
 import type { Leases } from "./leases";
 import {
+  logUnexpected,
   bindEndpoints, boundedJson, directAgent, pinPlainHttp, publicOrigin, redact, VaultError,
   type Endpoints,
 } from "./network";
@@ -380,13 +381,18 @@ export class DeviceApprovals {
       if (notify) void this.leases.requestDevice(workspaceId, checkedBundle,
         config.values.approvalMinutes, pending.id).catch(() => undefined);
       const task = this.poll(workspaceId, pending, pins, site, metadata, flow, checkedBundle, deadline).catch(error => {
-        if (!signal.aborted) this.finish(workspaceId, pending, empty("error", error instanceof VaultError
+        if (signal.aborted) return;
+        logUnexpected("passkey approval", error);
+        this.finish(workspaceId, pending, empty("error", error instanceof VaultError
           ? error.message : "The passkey request could not be completed."));
       }).finally(() => this.polls.delete(task));
       this.polls.add(task);
     } catch (error) {
-      if (!signal.aborted) this.finish(workspaceId, pending, empty("error", error instanceof VaultError
-        ? error.message : "The passkey request could not start."));
+      if (!signal.aborted) {
+        logUnexpected("passkey request", error);
+        this.finish(workspaceId, pending, empty("error", error instanceof VaultError
+          ? error.message : "The passkey request could not start."));
+      }
     }
     return this.view(workspaceId);
   }
@@ -464,6 +470,7 @@ export class DeviceApprovals {
         results.push({ step, ok: true, message: success });
         return value;
       } catch (error) {
+        logUnexpected("connection test", error);
         results.push({ step, ok: false, message: error instanceof VaultError ? error.message : "The check did not complete." });
       }
     };
