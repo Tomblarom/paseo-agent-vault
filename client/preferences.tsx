@@ -1,11 +1,16 @@
 import { useRpc, useSettings, useTranslation, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsInput, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Text } from "react-native";
+import { useState, type ReactNode } from "react";
+import { Text, View } from "react-native";
 import { createLock, getLock, settings, testConnection, type VaultSettings } from "../shared/contracts";
 import { formatDuration } from "../shared/duration";
 import { messages } from "./messages";
+
+// Plain text inside a settings card needs the inset that the native rows bring themselves.
+function Note({ children }: { children: ReactNode }) {
+  return <View style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 6 }}>{children}</View>;
+}
 
 export function VaultPreferences({ theme, host }: PluginSurfaceProps) {
   const document = useSettings(settings);
@@ -101,12 +106,13 @@ function Form({ revision, hostId, values, saving, error, save, color }: {
         <SettingsAction label={t("saveSettings")} actionLabel={t("save")} disabled={saving} onPress={submit}
           error={invalid ? t("invalidSettings") : error || undefined} />
         {(lockState === "mismatch" || lockState === "unavailable" || trust.isError) &&
-          <Text accessibilityRole="alert" style={{ color, fontWeight: "700" }}>
+          <Note><Text accessibilityRole="alert" style={{ color, fontWeight: "700" }}>
             {t(lockState === "mismatch" ? "lockMismatch" : "lockUnavailable")}
-          </Text>}
-        {lockState === "locked" && <Text style={{ color }}>{t("lockedSettings")}</Text>}
-        {lockState === "setup" && trust.data?.message && <Text style={{ color }}>{trust.data.message}</Text>}
+          </Text></Note>}
+        {lockState === "locked" && <Note><Text style={{ color }}>{t("lockedSettings")}</Text></Note>}
+        {lockState === "setup" && trust.data?.message && <Note><Text style={{ color }}>{trust.data.message}</Text></Note>}
         {lockState === "unlocked" && <>
+          <Note>
           <Text style={{ color, fontWeight: "700" }}>{t("lockReview")}</Text>
           <Text style={{ color }}>{t("destination", { vault: values.vaultUrl, proxy: values.proxyAddress })}</Text>
           <Text style={{ color }}>{t("fingerprint")}: {values.caFingerprint || t("lockAutomaticCa")}</Text>
@@ -121,13 +127,14 @@ function Form({ revision, hostId, values, saving, error, save, color }: {
             <Text style={{ color }}>{t("defaultBundle")}: {values.defaultBundle}</Text>
             {values.allowedBundles.length > 0 && <Text style={{ color }}>{t("otherBundles")}: {values.allowedBundles.join(", ")}</Text>}
           </> : <Text style={{ color }}>{t("lockTokenOnly")}</Text>}
+          </Note>
           <SettingsAction label={t("lockFirstWarning")} actionLabel={t("lockConfirm")}
             disabled={locking || saving || testing || checks.some(check => !check.ok) || trust.data?.revision !== revision}
             onPress={() => void lockSettings()} />
         </>}
         {lockState === "unlocked" && checks.some(check => !check.ok) &&
-          <Text accessibilityRole="alert" style={{ color }}>{t("lockConnectionFailed")}</Text>}
-        {lockMessage && <Text accessibilityRole="alert" style={{ color }}>{lockMessage}</Text>}
+          <Note><Text accessibilityRole="alert" style={{ color }}>{t("lockConnectionFailed")}</Text></Note>}
+        {lockMessage && <Note><Text accessibilityRole="alert" style={{ color }}>{lockMessage}</Text></Note>}
         <SettingsAction label={t("testHint")} actionLabel={testing ? t("testing") : t("test")} disabled={testing || saving}
           onPress={() => {
             setTesting(true);
@@ -136,9 +143,9 @@ function Form({ revision, hostId, values, saving, error, save, color }: {
               setChecks([{ step: t("test"), ok: false, message: t("actionFailed") }]);
             }).finally(() => setTesting(false));
           }} />
-        {checks.map(check => <Text key={check.step} style={{ color }} accessibilityLiveRegion="polite">
+        {checks.length > 0 && <Note>{checks.map(check => <Text key={check.step} style={{ color }} accessibilityLiveRegion="polite">
           {check.checked === false ? "— " : check.ok ? "✓ " : "• "}{check.step} · {check.message}
-        </Text>)}
+        </Text>)}</Note>}
       </SettingsCard>
     </SettingsSection>
   </>;
