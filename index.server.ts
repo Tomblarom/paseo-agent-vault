@@ -17,6 +17,12 @@ const refusal = (text: string) => ({
   text: text + " Briefly report this and continue with the work you can do.",
   isError: true,
 });
+// Having no access yet is a normal answer, not a failed tool call.
+const noAccess = (state: string) => ({
+  text: "No Agent Vault access yet: " + state +
+    " Only the user can approve it. Briefly report this and continue with the work you can do.",
+});
+const waiting = ["starting", "ready", "checking"];
 
 // Paseo 0.23.0 ends a handler's own client when the handler returns. Work that outlives it, such
 // as finishing a passkey approval, needs server.paseo, which 0.22.4 does not have.
@@ -54,15 +60,32 @@ export default function activate(server: PluginServerContext) {
       if (!agent.workspaceId) return refusal("This agent has no workspace.");
       const view = leases.view(agent.workspaceId);
       if (view.phase === "paused") return refusal("Agent Vault access is paused until Vault can verify the existing approval.");
+      if (view.phase === "unavailable") return refusal("Agent Vault access is unavailable.");
+      const granted = view.phase === "active" || view.phase === "draining";
+      const blocked = async () => ["mismatch", "unavailable"].includes((await devices.lockStatus()).status);
+      const lockRefusal = () => refusal("Agent Vault is blocked: its settings do not match the lock or the lock cannot be read.");
       if (requestApproval || bundle) {
         const workspace = await paseo.workspaces.ref(agent.workspaceId).refresh().catch(() => undefined);
         if (!workspace || workspace.archivingAt) return refusal("This workspace is unavailable.");
         const device = await devices.start(agent.workspaceId, bundle, reason, true);
-        if (device.status === "disabled") leases.request(agent.workspaceId);
-        else if (device.message) return refusal(device.message);
-        return refusal("Agent Vault approval is needed. A notice was requested.");
+        if (device.status === "disabled") {
+          leases.request(agent.workspaceId);
+          if (!granted && await blocked()) return lockRefusal();
+        } else if (!waiting.includes(device.status)) {
+          return refusal(device.message ?? "The approval request did not start.");
+        }
+        if (granted) {
+          return { text: "A renewal request is waiting for the user. Your current access is unchanged and ends as before." };
+        }
+        return noAccess(device.status === "disabled" ? "a notice was requested so the user can approve it in the Agent Vault panel."
+          : device.message ? "an approval request is already open and waiting for the user."
+          : "an approval request is waiting for the user.");
       }
-      if (view.phase !== "active" && view.phase !== "draining") return refusal("Agent Vault access is " + view.phase + ".");
+      if (!granted) {
+        if (view.phase === "checking") return noAccess("an approval is still being verified.");
+        if (view.phase === "revoking") return noAccess("the previous approval is being revoked.");
+        return await blocked() ? lockRefusal() : noAccess("nothing is approved for this workspace.");
+      }
       try {
         const access = leases.getAccess(agent.workspaceId);
         try {

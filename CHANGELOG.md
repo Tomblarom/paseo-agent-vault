@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A successful approval request and a status check without access are normal tool results, so chats no longer show them as failed calls. Failed requests, blocked or unreachable Vault and every refusal from the HTTP and MCP tools stay errors.
+- Redesign the workspace panel: one status card, a single passkey button and errors with **Try again**.
+- Log unexpected server errors to the plugin log with a redacted message.
+
 ## 0.2.3
 
 - Fix passkey approval on Paseo 0.23.0. It ended with "The Vault action could not be completed" after the passkey was confirmed, and the new session was revoked.
