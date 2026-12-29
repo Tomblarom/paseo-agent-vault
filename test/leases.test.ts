@@ -44,8 +44,8 @@ async function fixture(t: TestContext) {
     return { status: "sent" };
   } } as unknown as ConstructorParameters<typeof Leases>[0];
   const instances: Leases[] = [];
-  async function start() {
-    const leases = new Leases(notifications, () => "off", network);
+  async function start(durable?: ConstructorParameters<typeof Leases>[3]) {
+    const leases = new Leases(notifications, () => "off", network, durable);
     instances.push(leases);
     leases.setConfig({ status: "ready", values, revision: "sample" });
     activity(leases);
@@ -271,4 +271,20 @@ test("recovers a rejected minted session solely to retry revocation", async t =>
   assert.throws(() => second.getAccess("workspace"));
   assert.equal(second.view("workspace").pending, 0);
   assert.ok(f.revoked.has(token));
+});
+
+test("work that outlives a handler uses the durable client when Paseo has one", async t => {
+  const { start } = await fixture(t);
+  const ended = () => { throw new Error("Caller-scoped context.paseo cannot be used after its handler returned"); };
+  const refreshed: string[] = [];
+  const leases = await start({
+    agents: { list: async () => page() },
+    workspaces: { ref: (id: string) => ({ refresh: async () => { refreshed.push(id); return { id, archivingAt: null }; } }) },
+  } as unknown as Parameters<Leases["setPaseo"]>[0]);
+  leases.setPaseo({ agents: { list: ended }, workspaces: { ref: ended } } as unknown as Parameters<Leases["setPaseo"]>[0]);
+  assert.equal((await leases.approve("workspace", "sample", session())).ok, true);
+  assert.deepEqual(refreshed, ["workspace"]);
+  t.mock.timers.setTime(leases.view("workspace").softAt!);
+  await leases.refresh();
+  assert.throws(() => leases.getAccess("workspace"));
 });

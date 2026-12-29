@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- Fix passkey approval on Paseo 0.23.0. It ended with "The Vault action could not be completed" after the passkey was confirmed, and the new session was revoked.
+- Fix the check for idle agents on Paseo 0.23.0. Access could stay open until the hard cutoff after agents had finished.
+
 ## 0.2.2
 
 - Restore the exact dependency tree used by v0.2.0 so the managed Git installation can build.

@@ -46,7 +46,8 @@ export class Leases {
     private readonly notifications: PluginServerContext["notifications"],
     private readonly isolation: () => LeaseView["isolation"],
     private readonly network = { bindEndpoints, discover, verifyProxy, selfRevoke, transport },
-  ) {}
+    private readonly durable?: PaseoApi,
+  ) { this.paseo = durable; }
 
   start(home: string) {
     const ready = this.serial(async () => {
@@ -74,7 +75,8 @@ export class Leases {
     if (!this.journal || this.recoveryFailed || this.closed) throw new VaultError("Approval storage is unavailable.");
     return this.journal.createApprovalPins(pins, current);
   }
-  setPaseo(paseo: PaseoApi) { this.paseo = paseo; }
+  /** Paseo 0.22.4 offers no durable client, so there the latest handler's client is kept. */
+  setPaseo(paseo: PaseoApi) { if (!this.durable) this.paseo = paseo; }
   noteDelivery(agentId: string, workspace: string, delivers: boolean) {
     this.delivery.set(agentId, { workspace, delivers });
   }

@@ -1,4 +1,4 @@
-import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
+import { defineAgentTool, type PluginHandlerContext, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import {
   approvalInput, approveLease, bundleName, cancelDevice, createLock, getDevice, getLease, getLock, revokeLease,
@@ -18,9 +18,14 @@ const refusal = (text: string) => ({
   isError: true,
 });
 
+// Paseo 0.23.0 ends a handler's own client when the handler returns. Work that outlives it, such
+// as finishing a passkey approval, needs server.paseo, which 0.22.4 does not have.
+const durablePaseo = (server: PluginServerContext) =>
+  (server as PluginServerContext & { paseo?: PluginHandlerContext["paseo"] }).paseo;
+
 export default function activate(server: PluginServerContext) {
   const isolation = new Isolation();
-  const leases = new Leases(server.notifications, () => isolation.state);
+  const leases = new Leases(server.notifications, () => isolation.state, undefined, durablePaseo(server));
   const devices = new DeviceApprovals(leases);
   const preference = server.registerSettings(settings);
   // Paseo 0.22.4's plugin subprocess inherits PASEO_HOME. The documented
