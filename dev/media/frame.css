@@ -1,0 +1,24 @@
+/* Shared look of the pictures in assets/. Each page is 1200x750 and rendered at 2x. */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { width: 1200px; height: 750px; overflow: hidden; position: relative; color: #f2fffb;
+  font-family: Roboto, "Liberation Sans", sans-serif;
+  background: radial-gradient(900px 520px at 78% 8%, #14463f 0%, transparent 70%),
+    radial-gradient(700px 460px at 4% 96%, #103a35 0%, transparent 70%), #0a2224; }
+body::before { content: ""; position: absolute; inset: 0; opacity: .5;
+  background-image: radial-gradient(#2b5a55 1px, transparent 1.4px); background-size: 24px 24px; }
+header, main, figure, footer { position: absolute; }
+header { left: 80px; top: 34px; display: flex; align-items: center; gap: 12px; }
+header img { width: 34px; height: 34px; }
+header span { font-size: 15px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: #9fc4bd; }
+main { left: 80px; top: 86px; width: 1040px; }
+h1 { font-size: 56px; line-height: 1.05; font-weight: 700; letter-spacing: -.022em; }
+h1 em { font-style: normal; color: #36dfc0; }
+.window { border-radius: 16px; overflow: hidden; border: 1px solid #3a706a; box-shadow: 0 30px 80px #0009; }
+ol { list-style: none; display: flex; align-items: center; gap: 14px; margin-top: 26px; }
+li.step { display: flex; align-items: center; gap: 10px; padding: 9px 18px 9px 9px; border-radius: 999px;
+  border: 1px solid #27534e; background: #0f302f; font-size: 19px; font-weight: 500; white-space: nowrap; }
+li.step b { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  background: #154a43; color: #36dfc0; font-size: 15px; }
+li.on { border-color: #36dfc0; background: #12463f; }
+li.on b { background: #36dfc0; color: #0a2224; }
+li.arrow { color: #4f8a82; font-size: 22px; }
