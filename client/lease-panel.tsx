@@ -254,6 +254,8 @@ export function LeasePanel({ workspaceId, host, theme, layout, params, revision 
     const selected = request.choices.includes(selectedBundle ?? "") ? selectedBundle : request.choices[0];
     const prepare = !pending && !autoStarting &&
       (params.notification || prepared.current === host.id + ":" + workspaceId || view.phase !== "unapproved" || request.status !== "idle");
+    // While approvals are blocked and nothing is open, the card would offer a choice without a button.
+    if (blocked && !pending && !prepare && !request.bundle && !request.message && !staleNotice) return null;
     return <View style={{ gap: 6 }}>
       <Text accessibilityRole="header" style={[hint, { paddingHorizontal: 4 }]}>
         {t(view.softAt === null ? "requestTitle" : "renewTitle")}
